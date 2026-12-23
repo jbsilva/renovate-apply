@@ -132,10 +132,10 @@ Print the version, or the help.
 
 ## Exit codes
 
-| Code | Meaning                                                              |
-| ---- | -------------------------------------------------------------------- |
-| `0`  | Everything applied, or there was nothing to apply.                   |
-| `1`  | The run could not start, or at least one group could not be applied. |
+| Code | Meaning                                                               |
+| ---- | --------------------------------------------------------------------- |
+| `0`  | Everything applied, or there was nothing to apply.                    |
+| `1`  | The run could not start, or at least one update could not be applied. |
 
 A run that applies three groups and fails on a fourth exits `1`. The three are still committed.
 

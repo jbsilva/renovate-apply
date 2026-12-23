@@ -26,7 +26,13 @@ from rich.console import Console
 
 from renovate_apply import __version__
 from renovate_apply.config import repository_defaults
-from renovate_apply.errors import GitError, LockError, NoSolutionError, RenovateApplyError
+from renovate_apply.errors import (
+    GitError,
+    LockError,
+    NoSolutionError,
+    RenovateApplyError,
+    ReplaceError,
+)
 from renovate_apply.files import apply_group, repeats_of, restore, snapshot
 from renovate_apply.git import commit, is_tracked, require_clean, require_repository, stage
 from renovate_apply.lockfiles import maintain, maintenance_targets, refresh, refreshed_with
@@ -238,7 +244,7 @@ class _Outcome:
     """The updates that did not lock, and the ones rebased onto an update that was not applied."""
 
     lost: list[Update] = field(default_factory=list)
-    """The updates of the groups that failed."""
+    """The updates that failed."""
 
     stopped: bool = False
     """Whether git failed, which stops the run."""
@@ -248,9 +254,9 @@ class _Outcome:
         """Return how many of Renovate's branches have an update that failed."""
         return len({update.branch_name for update in self.lost})
 
-    def fail(self, groups: Sequence[Group]) -> None:
-        """Count *groups* as failed."""
-        self.lost += [*one.updates for one in groups]
+    def fail(self, updates: Iterable[Update]) -> None:
+        """Count *updates* as failed."""
+        self.lost += updates
 
     def wait(self, updates: Iterable[Update], reason: str) -> None:
         """Hold *updates* back, to be tried again at the end of the run."""
@@ -280,10 +286,17 @@ def _perform(run: _Run, groups: list[Group]) -> _Outcome:
     for index, one in enumerate(groups):
         _attempt(run, one, outcome)
         if outcome.stopped:
-            outcome.fail(_stop(groups[index + 1 :]))
+            _stop(groups[index + 1 :], outcome)
             return outcome
     _retry(run, outcome)
     return outcome
+
+
+def _stop(rest: list[Group], outcome: _Outcome) -> None:
+    """Say that the run stops before *rest*, and count them as failed."""
+    if rest:
+        err.print(f"renovate-apply: the run stops here. Groups not tried: {len(rest)}", style="red")
+    outcome.fail(*one.updates for one in rest)
 
 
 def _retry(run: _Run, outcome: _Outcome) -> None:
@@ -323,6 +336,8 @@ def _attempt(run: _Run, one: Group, outcome: _Outcome, *, again: bool = False) -
     An update rebased onto one that was not applied is held back, since the text it looks for was
     never written. So is one that does not lock: the edit is sound, the dependency tree is not
     ready. When it is tried *again*, the reason has been printed already.
+
+    An edit that cannot be made fails, and the rest of its group goes on.
     """
     parts: list[Part] = []
     for part in parts_of(one.updates):
@@ -331,6 +346,7 @@ def _attempt(run: _Run, one: Group, outcome: _Outcome, *, again: bool = False) -
             parts.append(part)
         else:
             outcome.wait(part, held_rebased(onto.branch_name))
+    parts = _editable(run, one, parts, outcome)
     if not parts:
         return
     ready = _only(one, parts)
@@ -348,9 +364,35 @@ def _attempt(run: _Run, one: Group, outcome: _Outcome, *, again: bool = False) -
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         outcome.stopped = isinstance(error, GitError)
-        outcome.fail([ready])
+        outcome.fail(ready.updates)
     else:
         outcome.applied += changed
+
+
+def _editable(run: _Run, one: Group, parts: list[Part], outcome: _Outcome) -> list[Part]:
+    """Return the parts whose edits can be made together, and fail the others."""
+    sound: list[Part] = []
+    for part in parts:
+        error = _edit_error(run, one, [*sound, part])
+        if error is None:
+            sound.append(part)
+            continue
+        err.print(f"renovate-apply: {error}", style="red")
+        fine = [update for update in part if _edit_error(run, one, [*sound, (update,)]) is None]
+        if fine:
+            names = ", ".join(dict.fromkeys(update.dep_name for update in fine))
+            err.print(f"renovate-apply: left out with it, to move together: {names}", style="red")
+        outcome.fail(part)
+    return sound
+
+
+def _edit_error(run: _Run, one: Group, parts: Sequence[Part]) -> ReplaceError | None:
+    """Return why the edits of *parts* cannot be made, trying them without writing a file."""
+    try:
+        apply_group(run.root, _only(one, parts), drafts=dict(run.drafts or {}))
+    except ReplaceError as error:
+        return error
+    return None
 
 
 def _explain(subject: str, solution: Solution, error: NoSolutionError) -> None:
@@ -403,13 +445,6 @@ def _only(one: Group, parts: Sequence[Part]) -> Group:
     """Return the group of *parts*, in the order *one* has their updates."""
     chosen = {id(update) for part in parts for update in part}
     return gather([update for update in one.updates if id(update) in chosen])
-
-
-def _stop(rest: list[Group]) -> list[Group]:
-    """Say that the run stops before *rest*, and return them to be counted as failed."""
-    if rest:
-        err.print(f"renovate-apply: the run stops here. Groups not tried: {len(rest)}", style="red")
-    return rest
 
 
 def _perform_group(run: _Run, one: Group) -> bool:
@@ -532,7 +567,7 @@ def _report_held(held: list[Held]) -> None:
 def _report_outcome(*, total: int, failed: int, applied: int, mode: Mode) -> None:
     """Say what state the working copy is in now."""
     if failed:
-        out.print(f"\n{failed} of {total} groups could not be applied.", style="red")
+        out.print(f"\n{failed} of {total} groups could not be applied in full.", style="red")
     if not applied:
         if not failed:
             out.print("Nothing to apply.")

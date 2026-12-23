@@ -179,9 +179,10 @@ reason:
   yourself.
 - **Renovate's lock file maintenance runs only with `--lock-maintenance`.** That branch carries no
   dependency updates, so the report does not say whether your configuration turns it on.
-- **A group that cannot be applied is reported and passed over.** The groups after it are still
-  applied and committed, and the run ends non-zero. Only a failure before the first group, such as a
-  scan that did not run or a working copy that is not clean, ends the run with nothing done.
+- **An update that cannot be applied is reported and passed over.** The rest of its group and the
+  groups after it are still applied and committed, and the run ends non-zero. Only a failure before
+  the first group, such as a scan that did not run or a working copy that is not clean, ends the run
+  with nothing done.
 - The scan is a full Renovate run, so it takes as long as Renovate takes, usually under a minute.
 - A dependency Renovate cannot look up is one this cannot apply. Everything upstream of the report
   is Renovate's own behavior, configuration included.

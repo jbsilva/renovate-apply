@@ -107,15 +107,15 @@ whatever order the report lists the parts in. In a `[dependencies.serde]` table,
 A file that holds only the version, such as `.python-version` or `.nvmrc`, needs no name: there is
 one version in it, and it is this dependency's.
 
-If the name of the dependency is not in any other file, the run stops for that group. Some managers
-name a dependency in a way the file never spells out:
+If the name of the dependency is not in any other file, the update fails. Some managers name a
+dependency in a way the file never spells out:
 
 - Maven: `org.slf4j:slf4j-api` is a `groupId` and an `artifactId` in two elements.
 - Gradle: the `kotlin("jvm")` plugin is `org.jetbrains.kotlin.jvm`, and a version catalog entry that
     uses `version.ref` holds its version under another key.
 - Argo CD: a chart from an OCI `repoURL` is named by the registry and the chart together.
 
-The run also stops if the number of copies that qualify differs from the number the group edits.
+The update also fails if the number of copies that qualify differs from the number the group edits.
 Renovate's report does not follow the file's order, so the tool cannot know which copy is this
 update's. For example, a chart named `redis` at `19.0.1` with a `redis` dependency at `19.0.1` has
 two copies and one update. A version mentioned in a script or a comment after the name can stop an
@@ -123,7 +123,7 @@ update in the same way.
 
 ## When the text is not there
 
-If the search text is not in the file, the run stops for that group:
+If the search text is not in the file, the update fails, and the rest of its group goes on:
 
 ```console
 renovate-apply: postgres: 'postgres:18-alpine' is not in stack/compose.yaml. Was it already updated?
@@ -148,18 +148,18 @@ ended. So:
 A copy counts only where it stands on its own: `redis:7.2` inside `bitnami/redis:7.2` belongs to
 another image, and `a/b@v5` at the start of `a/b@v5.1.0` is another version. If the file holds more
 copies than the group edits, for example a comment that names `node:20` above `FROM node:20`, the
-run stops for that group. It cannot know which copy the report means.
+update fails. The tool cannot know which copy the report means.
 
-## All or nothing, per group
+## Nothing half-written
 
-Every edit of a group is computed before any of them is written. A group that fails on its second
-file leaves the first one alone. If a write fails, for example on a read-only file, the files that
-the group already wrote are put back.
+Every edit is computed before any of them is written. An update that cannot be made leaves its group
+first. If a write fails, for example on a read-only file, the files that the group already wrote are
+put back.
 
-This matters because of what would otherwise happen. The group is reported as failed and passed
-over, but its first file would still be sitting there edited. The next group to touch that file
-would stage it and commit the edit under its own message, and `git status` would come back clean, so
-nothing would tell you.
+This matters because of what would otherwise happen. The update is reported as failed, but one of
+its files would still be sitting there edited. The next group to touch that file would stage it and
+commit the edit under its own message, and `git status` would come back clean, so nothing would tell
+you.
 
 ## Line endings
 

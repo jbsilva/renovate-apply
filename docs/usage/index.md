@@ -47,17 +47,18 @@ The last line tells you the state of the working copy: `Committed`, `Staged, not
 
 ## When a group cannot be applied
 
-A group whose files no longer match the report is reported and passed over. The groups after it are
-still applied and committed, and the run ends non-zero:
+An update whose file no longer matches the report is reported and passed over. The rest of its group
+and the groups after it are still applied and committed, and the run ends non-zero:
 
 ```console
 renovate-apply: postgres: 'postgres:18-alpine' is not in stack/compose.yaml. Was it already updated?
 
-1 of 2 groups could not be applied.
+1 of 2 groups could not be applied in full.
 ```
 
-Nothing of that group is written, not even the files it could have edited. Each group is all of its
-files or none of them.
+Nothing of that update is written. The
+[updates that are never split](held-back.md#updates-that-do-not-lock), such as a package and its
+pre-commit hook, fail together.
 
 A failure before the first group stops the whole run: a scan that does not start, or a working copy
 that is not clean.
@@ -71,7 +72,7 @@ and nothing was undone:
 ...
 renovate-apply: the run stops here. Groups not tried: 1
 
-2 of 2 groups could not be applied.
+2 of 2 groups could not be applied in full.
 ```
 
 ## The working copy must be clean

@@ -276,21 +276,48 @@ def test_applies_the_other_groups_when_one_cannot_be_placed(
     assert git(repo, "status", "--porcelain").stdout == ""
 
 
+def test_an_edit_that_cannot_be_made_does_not_take_its_group_with_it(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The stale hook fails and fails the run, and the image of the same group is committed."""
+    given_report(
+        monkeypatch,
+        docker_update(),
+        hook_update(
+            branch_name="renovate/stack-images", current_value="v9.9.9-gone", new_value="v9.9.10"
+        ),
+    )
+    assert run_cli(str(repo)) == 1
+
+    captured = capsys.readouterr()
+    assert "'v9.9.9-gone' is not in .pre-commit-config.yaml" in captured.err
+    assert "1 of 1 groups could not be applied in full" in captured.out
+    assert subjects(repo)[1:] == ["deps: update ghcr.io/atuinsh/atuin to 18.22.0"]
+    assert git(repo, "status", "--porcelain").stdout == ""
+
+
 def test_a_failed_group_leaves_nothing_for_the_next_group_to_commit(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    A group that fails puts nothing in the commit of a group that shares one of its files.
+    An update that fails puts nothing in the commit of a group that shares one of its files.
 
-    Both groups edit the compose file; the first also edits a hook rev the file no longer holds.
+    The image and the hook of one tool move together, and the file no longer holds the hook's rev.
     Were the compose edit written before that failure, the second group's ``git add`` would stage it
     and commit an update the run had just reported as not applied.
     """
     given_report(
         monkeypatch,
         docker_update(branch_name="renovate/first"),
-        hook_update(branch_name="renovate/first", current_value="v9.9.9-gone", new_value="v9.9.10"),
+        hook_update(
+            branch_name="renovate/first",
+            dep_name="atuinsh/atuin-pre-commit",
+            current_value="v9.9.9-gone",
+            new_value="v9.9.10",
+        ),
         docker_update(
             branch_name="renovate/second",
             dep_name="postgres",
@@ -473,7 +500,9 @@ def test_a_major_is_held_when_the_minor_it_follows_fails(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The minor's text was never written, so the major is held, not counted as a second failure."""
-    stale = docker_update(dep_name="ghost", replace_string="ghost:1.0")
+    stale = hook_update(
+        branch_name="renovate/stack-images", dep_name="atuinsh/atuin", current_value="v9"
+    )
     major = docker_update(
         update_type="major",
         branch_name="renovate/major-atuin",
@@ -897,6 +926,37 @@ def test_a_manifest_that_does_not_lock_at_all_is_not_searched(
     assert asked == [{"faker", "mypy", "redis", "stubs"}, set()]
     assert "does not lock, undone. broken" in capsys.readouterr().err
     assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_a_package_left_out_with_its_hook_is_named(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The hook cannot be edited, and mypy, which could be, does not go in without it."""
+    given_a_resolver(repo, monkeypatch, lambda _new: None)
+    hook = hook_update(
+        branch_name="renovate/python", dep_name="pre-commit/mirrors-mypy", current_value="v9"
+    )
+    given_bumps(monkeypatch, bump("mypy"), bump("redis"), hook)
+    assert run_cli(str(repo)) == 1
+
+    assert moved_in(repo) == ["redis"]
+    assert "left out with it, to move together: mypy" in capsys.readouterr().err
+
+
+def test_two_edits_of_one_text_fail_only_the_second(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each can be made alone, so they have to be tried on top of each other."""
+    image = docker_update(new_digest=None, replace_template=None)
+    again = replace(image, manager="regex", dep_name="other", new_value="18.20.0")
+    given_report(monkeypatch, image, again, hook_update(branch_name=image.branch_name))
+    assert run_cli(str(repo)) == 1
+
+    assert "atuin:18.22.0" in git(repo, "show", "HEAD:stack/compose.yaml").stdout
+    assert "v0.16.9" in git(repo, "show", "HEAD:.pre-commit-config.yaml").stdout
 
 
 def test_a_package_manager_that_stops_working_in_the_search_fails_the_group(
