@@ -5,7 +5,7 @@ A run applies everything it can. An update that cannot be applied leaves its gro
 the group goes in. What did not lock is tried again once the other groups are in the tree.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
@@ -28,6 +28,7 @@ from renovate_apply.report import (
     HELD_NO_SOLUTION,
     gather,
     group,
+    held_collision,
     held_rebased,
 )
 from renovate_apply.solving import Solution, parts_of, solve
@@ -39,8 +40,6 @@ lazy from renovate_apply.solving import Part
 # as style tags. soft_wrap off-loads wrapping to the terminal, so a long path or a long error stays
 # one line and can be copied out of the scrollback whole.
 out = Console(markup=False, highlight=False, soft_wrap=True)
-
-
 err = Console(markup=False, highlight=False, soft_wrap=True, stderr=True)
 
 
@@ -79,8 +78,14 @@ class Outcome:
     waiting: list[Held] = field(default_factory=list)
     """The updates that did not lock, and the ones rebased onto an update that was not applied."""
 
+    overtaken: list[Held] = field(default_factory=list)
+    """The updates that did not lock, and that a later step of the same line went past."""
+
     lost: list[Update] = field(default_factory=list)
     """The updates that failed."""
+
+    unusable: list[Update] = field(default_factory=list)
+    """The failed updates that the package manager could not process: a later step may do better."""
 
     explained: set[tuple[str, str, str]] = field(default_factory=set)
     """The updates that did not lock and whose reason was printed."""
@@ -94,6 +99,11 @@ class Outcome:
 
     stopped: bool = False
     """Whether git failed, which stops the run."""
+
+    @property
+    def held(self) -> list[Held]:
+        """Return every update held back, with its reason."""
+        return [*self.waiting, *self.overtaken]
 
     @property
     def failed(self) -> int:
@@ -124,7 +134,7 @@ class Outcome:
 
     def missing(self, part: Part) -> Update | None:
         """Return an update that *part* is rebased onto and that is not in the tree, if any."""
-        absent = _ids([*self.lost, *(held.update for held in self.waiting)])
+        absent = _ids([*self.lost, *(held.update for held in self.held)])
         return next((update.onto for update in part if id(update.onto) in absent), None)
 
     def unsolved(self) -> list[Update]:
@@ -165,7 +175,8 @@ def _retry(run: Run, outcome: Outcome) -> None:
 
     An update can need one from another branch: a plugin that allows the new major of its host, say.
     Each branch is tried on its own first, to stay one commit. What still does not lock is then
-    tried across branches, because two updates can need each other.
+    tried across branches, because two updates can need each other, and last without the step before
+    it on the same line.
     """
     moved = True
     while moved and outcome.waiting and not outcome.stopped:
@@ -175,6 +186,8 @@ def _retry(run: Run, outcome: Outcome) -> None:
         unsolved = outcome.unsolved()
         if outcome.applied == before and len({one.branch_name for one in unsolved}) > 1:
             _try_again(run, gather(unsolved), outcome)
+        if outcome.applied == before:
+            _step_over(run, outcome)
         moved = outcome.applied > before
 
 
@@ -183,6 +196,102 @@ def _try_again(run: Run, one: Group, outcome: Outcome) -> None:
     if not outcome.stopped:
         outcome.take(one.updates)
         _attempt(run, one, outcome)
+
+
+def _step_over(run: Run, outcome: Outcome) -> None:
+    """
+    Try a later step of a line from what the line holds, when the steps before it did not lock.
+
+    The furthest step is tried first, and the first one that locks leaves the others behind. Each
+    branch is tried on its own, then together with what waits on the other branches.
+    """
+    branches = group([held.update for held in outcome.waiting])
+    for joint in (False, True):
+        for one in reversed(branches):
+            before = outcome.applied
+            # The try before this one can have failed some of them for good.
+            waiting = _ids(held.update for held in outcome.waiting)
+            mine = [update for update in one.updates if id(update) in waiting]
+            steps, skipped = _steps(mine, outcome, joint=joint)
+            if skipped and not outcome.stopped:
+                _try_steps(run, steps, skipped, outcome)
+            if outcome.applied > before:
+                return
+
+
+def _steps(
+    updates: Sequence[Update], outcome: Outcome, *, joint: bool
+) -> tuple[list[tuple[Update, Update]], list[Update]]:
+    """
+    Return each of *updates* with how it reads without the steps before it, and those steps.
+
+    When *joint*, the furthest step of every other line that waits is added.
+    """
+    past = [*(held.update for held in outcome.waiting), *outcome.unusable]
+    skipped: list[Update] = []
+    steps = [(update, _without(update, past, skipped)) for update in updates]
+    if joint:
+        lines = {_line(update) for update in updates}
+        others = [held.update for held in outcome.waiting if _line(held.update) not in lines]
+        more: list[Update] = []
+        read = [(update, _without(update, past, more)) for update in others]
+        steps += [(update, step) for update, step in read if id(update) not in _ids(more)]
+        skipped += more
+    return steps, skipped
+
+
+def _try_steps(
+    run: Run,
+    steps: list[tuple[Update, Update]],
+    skipped: list[Update],
+    outcome: Outcome,
+) -> None:
+    """Try *steps*, then put what was not applied back as the update it was."""
+    mine = {id(held.update): held for held in outcome.waiting}
+    outcome.take(update for update, _ in steps)
+    _attempt(run, gather([step for _, step in steps]), outcome)
+    left = _ids(held.update for held in outcome.waiting)
+    lost = _ids(outcome.lost)
+    original = {id(step): update for update, step in steps}
+    outcome.lost = [original.get(id(one), one) for one in outcome.lost]
+    outcome.unusable = [original.get(id(one), one) for one in outcome.unusable]
+    for update, step in steps:
+        if id(step) in left:
+            # Back to waiting for the step before it, which may still be applied.
+            outcome.take([step])
+            outcome.waiting.append(mine[id(update)])
+        elif id(step) not in lost:
+            past = [one for one in skipped if _line(one) == _line(step) and id(one) in mine]
+            outcome.take(past)
+            outcome.overtaken += [Held(one, held_collision(step)) for one in _each_once(past)]
+
+
+def _without(update: Update, past: Sequence[Update], skipped: list[Update]) -> Update:
+    """
+    Return *update* as it reads without the steps before it that are in *past*.
+
+    The steps left out are added to *skipped*. A step that another manager writes is not left out:
+    its text is not the text this manager looks for.
+    """
+    while (
+        (onto := update.onto) is not None
+        and id(onto) in _ids(past)
+        and _line(onto) == _line(update)
+    ):
+        skipped.append(onto)
+        update = replace(
+            update,
+            current_value=onto.current_value,
+            current_digest=onto.current_digest,
+            replace_string=onto.replace_string,
+            onto=onto.onto,
+        )
+    return update
+
+
+def _line(update: Update) -> tuple[object, ...]:
+    """Return which line of a file this is a step of, as one manager found it."""
+    return update.manager, update.package_file, update.dep_name, update.dep_index
 
 
 def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
@@ -266,6 +375,7 @@ def _explain(run: Run, one: Group, solution: Solution, outcome: Outcome) -> None
     failed = [(part, why) for part, why in solution.left if not isinstance(why, NoSolutionError)]
     outcome.wait((*part for part, _ in held), HELD_NO_SOLUTION)
     outcome.fail(*part for part, _ in failed)
+    outcome.unusable += (*part for part, _ in failed)
     new = {
         (update.package_file, update.dep_name, update.target) for part, _ in held for update in part
     }
@@ -380,6 +490,11 @@ def _only(one: Group, parts: Sequence[Part]) -> Group:
     return gather([update for update in one.updates if id(update) in chosen])
 
 
+def _each_once(updates: Iterable[Update]) -> list[Update]:
+    """Return *updates* without repeats of the same one, in order."""
+    return list({id(update): update for update in updates}.values())
+
+
 def _ids(updates: Iterable[Update]) -> frozenset[int]:
     """Return which updates these are: two lines can hold equal ones."""
     return frozenset(map(id, updates))
@@ -428,11 +543,11 @@ def _relock(run: Run, one: Group, originals: dict[str, str]) -> tuple[str, ...]:
     Refresh the lock files beside the edited manifests, or put the manifests back.
 
     A manifest left edited after its lock failed is one the next ``git commit`` refuses, through the
-    repository's own lock file hook, long after this run has ended.
+    repository's own lock file hook, long after this run has ended. Ctrl-C puts them back too.
     """
     try:
         return _refresh(run, one, one.package_files)
-    except LockError:
+    except BaseException:
         restore(run.root, originals)
         raise
 

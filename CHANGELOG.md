@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format is based on
   of its group.
 - An edit to a workspace member, a path dependency, or a local Terraform module refreshes the lock
   files that cover it, wherever they are.
+- A major is applied without the minor before it on the same line, if only the minor does not lock.
 
 ### Fixed
 

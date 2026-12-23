@@ -889,12 +889,12 @@ def test_two_branches_that_need_each_other_are_one_commit(
     assert "mypy" not in held
 
 
-def test_a_major_is_held_when_the_minor_it_follows_does_not_lock(
+def test_a_major_goes_in_without_the_minor_that_does_not_lock(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Only the steps of that one line wait: the rest of the major's group goes in."""
+    """The major moves the line from what it holds, and the minor is left behind."""
     given_a_resolver(repo, monkeypatch, lambda new: "no" if "mypy" in new else None)
     major = {"branch_name": "renovate/major", "update_type": "major"}
     given_bumps(
@@ -905,9 +905,42 @@ def test_a_major_is_held_when_the_minor_it_follows_does_not_lock(
     )
     assert run_cli(str(repo), "--major") == 0
 
-    assert moved_in(repo) == ["redis"]
-    out = capsys.readouterr().out
-    assert "mypy -> >=3 (rebased onto renovate/python, which was not applied)" in out
+    manifest = git(repo, "show", "HEAD:pyproject.toml").stdout
+    assert '"mypy>=3"' in manifest
+    assert '"redis>=2"' in manifest
+    held = capsys.readouterr().out.split("Held back:")[1]
+    assert "mypy -> >=2 (renovate/major updates the same text to >=3)" in held
+    assert held.count("mypy") == 1
+
+
+def test_a_major_that_does_not_lock_either_waits_for_the_minor(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Both steps are held, each once, and the line is as it was."""
+
+    def refresh(root: Path, *_args: object, **_kwargs: object) -> tuple[str, ...]:
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+        if "mypy>=1" not in text:
+            msg = "stubs caps mypy"
+            raise NoSolutionError(msg)
+        return ()
+
+    given_a_resolver(repo, monkeypatch, lambda _new: None)
+    monkeypatch.setattr(applying, "refresh", refresh)
+    steps = [
+        bump("mypy", dep_index=0, new_value=f">={version}", branch_name=f"renovate/{version}")
+        for version in (2, 3, 4)
+    ]
+    given_bumps(monkeypatch, steps[0], *(replace(one, update_type="major") for one in steps[1:]))
+    assert run_cli(str(repo), "--major") == 0
+
+    held = capsys.readouterr().out.split("Held back:")[1]
+    assert f"mypy -> >=2 ({HELD_NO_SOLUTION})" in held
+    assert "mypy -> >=3 (rebased onto renovate/2, which was not applied)" in held
+    assert "mypy -> >=4 (rebased onto renovate/3, which was not applied)" in held
+    assert git(repo, "status", "--porcelain").stdout == ""
 
 
 def test_a_manifest_that_does_not_lock_at_all_is_tried_without_combinations(

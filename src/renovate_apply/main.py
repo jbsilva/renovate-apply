@@ -145,7 +145,7 @@ def apply_updates(  # noqa: PLR0913 - every argument is one switch of a single f
         total += result is not _Maintenance.NOTHING
         applied += result is _Maintenance.APPLIED
         failed += result is _Maintenance.FAILED
-    _report_held([*held, *outcome.waiting])
+    _report_held([*held, *outcome.held])
     _report_outcome(total=total, failed=failed, applied=applied, mode=mode)
     if failed:
         raise SystemExit(1)

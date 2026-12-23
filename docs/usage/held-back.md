@@ -193,7 +193,11 @@ branch for each major with `separateMultipleMajor`, and a patch branch before th
 
 A lock file update does not change the line in `package.json`, so it is not part of these steps.
 
-If the minor fails or is held, the major has no line to apply to. The major is then held too:
+If the minor does not lock, or its release does not build, the major is tried without it at the end
+of the run: first on its own, then together with the other updates that wait. If the major locks,
+the minor is the one that is left out, because the major went past it.
+
+If the major does not lock either, or if the edit of the minor fails, the major is held too:
 
 ```console
 Held back:
