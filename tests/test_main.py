@@ -970,6 +970,23 @@ def test_an_update_the_package_manager_cannot_process_fails_alone(
     assert "1 of 1 groups could not be applied in full" in captured.out
 
 
+def test_a_group_is_not_tried_again_when_nothing_it_depends_on_changed(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hook commit after it says nothing new about mypy."""
+    asked: list[set[str]] = []
+
+    def refuses(new: set[str]) -> str | None:
+        asked.append(new)
+        return "no" if "mypy" in new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, bump("mypy"), hook_update())
+    assert run_cli(str(repo)) == 0
+    assert asked == [{"mypy"}]
+
+
 def test_a_project_that_does_not_lock_does_not_stop_another(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,

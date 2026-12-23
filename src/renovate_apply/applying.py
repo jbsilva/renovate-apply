@@ -8,7 +8,7 @@ the group goes in. What did not lock is tried again once the other groups are in
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from rich.console import Console
@@ -83,6 +83,13 @@ class Outcome:
     explained: set[tuple[str, str, str]] = field(default_factory=set)
     """The updates that did not lock and whose reason was printed."""
 
+    fruitless: dict[frozenset[int], tuple[Group, Mapping[str, str]]] = field(default_factory=dict)
+    """
+    What the files held when these updates were left, and none of them could be added.
+
+    The group is kept because its updates are known by id, which a freed object gives to another.
+    """
+
     stopped: bool = False
     """Whether git failed, which stops the run."""
 
@@ -90,6 +97,15 @@ class Outcome:
     def failed(self) -> int:
         """Return how many of Renovate's branches have an update that failed."""
         return len({update.branch_name for update in self.lost})
+
+    def remember(self, one: Group, files: Mapping[str, str]) -> None:
+        """Note that no update of *one* could be added to what *files* hold."""
+        self.fruitless[_ids(one.updates)] = one, files
+
+    def left_on(self, one: Group) -> Mapping[str, str] | None:
+        """Return what the files held when no update of *one* could be added, if it was tried."""
+        known = self.fruitless.get(_ids(one.updates))
+        return None if known is None else known[1]
 
     def fail(self, updates: Iterable[Update]) -> None:
         """Count *updates* as failed."""
@@ -108,6 +124,10 @@ class Outcome:
         """Return an update that *part* is rebased onto and that is not in the tree, if any."""
         absent = _ids([*self.lost, *(held.update for held in self.waiting)])
         return next((update.onto for update in part if id(update.onto) in absent), None)
+
+    def unsolved(self) -> list[Update]:
+        """Return the waiting updates that did not lock, without the ones waiting for another."""
+        return [held.update for held in self.waiting if held.reason == HELD_NO_SOLUTION]
 
 
 def perform(run: Run, groups: list[Group]) -> Outcome:
@@ -148,19 +168,17 @@ def _retry(run: Run, outcome: Outcome) -> None:
     moved = True
     while moved and outcome.waiting and not outcome.stopped:
         before = outcome.applied
-        if before:
-            _try_again(run, outcome, group([held.update for held in outcome.waiting]))
-        unsolved = [held.update for held in outcome.waiting if held.reason == HELD_NO_SOLUTION]
+        for one in group([held.update for held in outcome.waiting]):
+            _try_again(run, one, outcome)
+        unsolved = outcome.unsolved()
         if outcome.applied == before and len({one.branch_name for one in unsolved}) > 1:
-            _try_again(run, outcome, [gather(unsolved)])
+            _try_again(run, gather(unsolved), outcome)
         moved = outcome.applied > before
 
 
-def _try_again(run: Run, outcome: Outcome, groups: list[Group]) -> None:
-    """Take *groups* off the waiting list and try each again; what does not lock goes back on it."""
-    for one in groups:
-        if outcome.stopped:
-            return
+def _try_again(run: Run, one: Group, outcome: Outcome) -> None:
+    """Take a waiting group off the list and try it; what still cannot be applied goes back on."""
+    if not outcome.stopped:
         outcome.take(one.updates)
         _attempt(run, one, outcome)
 
@@ -184,6 +202,9 @@ def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
     if not parts:
         return
     ready = _only(one, parts)
+    if outcome.left_on(ready) == _state(run, ready):
+        outcome.wait(ready.updates, HELD_NO_SOLUTION)
+        return
     try:
         try:
             changed = _perform_group(run, ready)
@@ -192,6 +213,10 @@ def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
             _explain(run, ready, solution, outcome)
             kept = _only(ready, solution.kept)
             changed = bool(kept.updates) and _perform_group(run, kept)
+            unsolved = [part for part, why in solution.left if isinstance(why, NoSolutionError)]
+            if unsolved:
+                left = _only(ready, unsolved)
+                outcome.remember(left, _state(run, left))
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         outcome.stopped = isinstance(error, GitError)

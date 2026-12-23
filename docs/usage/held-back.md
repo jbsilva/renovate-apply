@@ -132,8 +132,8 @@ A version that the package manager cannot use for another reason counts as an up
 lock: a `.python-version` that `requires-python` excludes, or an npm version that `min-release-age`
 refuses.
 
-Each try is one run of the package manager, or two for npm. One conflict in a group of ten updates
-takes about eight tries.
+Each try is one run of the package manager, or two for npm. An update is not tried again if its
+manifest and its lock file did not change since the last try.
 
 A dry run does not refresh lock files, so it lists such an update as one it would apply.
 
