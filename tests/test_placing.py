@@ -469,3 +469,10 @@ def test_a_poetry_table_is_found_with_spaces_around_its_dots() -> None:
     text = '[tool.poetry.dependencies . requests]\nversion = "^2.31"\n'
     update = _update("requests", ("^2.31", "^2.32"), (), manager="poetry")
     assert apply_to_text(text, update) == text.replace("^2.31", "^2.32")
+
+
+def test_two_versions_after_one_name_are_both_updated() -> None:
+    """The second was looked for after the first edit, where the name is no more."""
+    text = "tool:\n  client: 1.0\n  server: 1.0\n"
+    update = _update("tool", ("1.0", "1.1"), (), manager="regex", package_file="versions.yaml")
+    assert apply_all(text, [update, update]) == text.replace("1.0", "1.1")

@@ -76,10 +76,10 @@ def copies(text: str, update: Update, search: str, start: int) -> list[int]:
         return [at] if at >= 0 else []
     found: list[int] = []
     for low, high in _sections(text, update):
-        begin = max(start, low)
-        at = text.find(search, begin, high)
+        # From the start of the section: the name can stand before the place to go on from.
+        at = text.find(search, max(start, low), high)
         while at >= 0:
-            if _whole_version(text, search, at) and _belongs_to(text, update, at, begin):
+            if _whole_version(text, search, at) and _belongs_to(text, update, at, low):
                 found.append(at)
             at = text.find(search, at + 1, high)
     return found
