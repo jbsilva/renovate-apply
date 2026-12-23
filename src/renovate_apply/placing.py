@@ -23,7 +23,7 @@ PYTHON_MANAGERS = frozenset(
 NPM_ALIAS = "npm:"
 
 # A version runs on through these, so "==4.2" followed by one of them is the start of another.
-_VERSION_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.+-")
+_VERSION_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.+-")
 
 _VERSION_DIGITS = frozenset("0123456789.")
 
@@ -233,7 +233,7 @@ def _whole_version(text: str, search: str, at: int) -> bool:
     Say whether the text at *at* is a whole version, not part of a longer one or of a range.
 
     What comes before it counts for a version that starts with a digit, 1.0 inside 0.1.0 or >=1.0,
-    or with an operator, =1.0 inside >=1.0. One that starts with v follows a name.
+    with an operator, =1.0 inside >=1.0, or with a letter, v1.0 inside dev1.0.
     """
     after = at + len(search)
     if after < len(text) and text[after] in _VERSION_CHARS:
@@ -244,7 +244,7 @@ def _whole_version(text: str, search: str, at: int) -> bool:
         return text[at - 1] not in _RANGE_OPERATORS
     if search[0] in _VERSION_DIGITS:
         return text[at - 1] not in _VERSION_DIGITS and text[at - 1] not in _RANGE_OPERATORS
-    return True
+    return text[at - 1] not in _WORD_CHARS - {"-"}
 
 
 def _belongs_to(text: str, update: Update, at: int, start: int) -> bool:

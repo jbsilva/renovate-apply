@@ -426,3 +426,20 @@ def test_an_image_after_docker_is_the_whole_reference() -> None:
     )
     text = "runs:\n  image: docker://alpine:3.18\n"
     assert apply_to_text(text, update) == "runs:\n  image: docker://alpine:3.19\n"
+
+
+@pytest.mark.parametrize(
+    ("current", "line"),
+    [("7.2", "tool 7.2_alpine"), ("v1.0", "tool dev1.0"), ("v1.0", "tool v1.0_rc1")],
+)
+def test_a_version_inside_a_longer_word_is_refused(current: str, line: str) -> None:
+    """The file moved since the scan, and the part that is left is another version."""
+    with pytest.raises(ReplaceError):
+        apply_to_text(line, _update("tool", (current, "9"), ()))
+
+
+def test_a_reference_inside_a_longer_tag_is_refused() -> None:
+    """redis:7.2_alpine is another tag than redis:7.2."""
+    update = replace(_update("redis", ("7.2", "7.4"), ()), replace_string="redis:7.2")
+    with pytest.raises(ReplaceError):
+        apply_to_text("FROM redis:7.2_alpine\n", update)
