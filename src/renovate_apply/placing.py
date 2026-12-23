@@ -40,7 +40,7 @@ _NAME_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS
 _TABLE_MANAGERS = frozenset({"cargo", "pixi"})
 
 # A Python extras group, "celery[redis]", whose names are not dependencies of their own here.
-_EXTRAS = re.compile(r"\[[^\[\]\n]*\]")
+_EXTRAS = re.compile(r"[ \t]*\[[^\[\]\n]*\]")
 
 _YAML = (".yaml", ".yml")
 
@@ -53,6 +53,9 @@ _WORD_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS
 _TOML_HEADER = re.compile(
     r"^[ \t]*(?P<header>\[\[?[^\[\]\n]+\]\]?)[ \t]*(?:#[^\n]*)?$", re.MULTILINE
 )
+
+# How the tables end that hold one table per dependency: Pipenv calls them packages.
+_DEPENDENCY_TABLES = ("dependencies", "packages")
 
 # A YAML list item: the indentation before its "- " marker.
 _ITEM = re.compile(r"( *)- ")
@@ -241,7 +244,11 @@ def _belongs_to(text: str, update: Update, at: int, start: int) -> bool:
         return False
     if update.package_file.endswith(_YAML) and _new_item_between(text, mine, at):
         return False
-    ignored = [*_own_extras(text, mine, at, loose=loose), *([alias] if alias else [])]
+    if _header_of(text, mine) and _TOML_HEADER.search(text, mine[1], at):
+        return False  # named by a table that ends before the version
+    if loose and _names_settings(text, mine):
+        return False
+    ignored = [*_own_extras(text, mine, loose=loose), *([alias] if alias else [])]
     if loose or update.manager in _TABLE_MANAGERS:
         ignored += _own_table(text, mine, at)
     if not _inside_any(mine, list(_urls(text, 0, mine[1]))):
@@ -291,9 +298,10 @@ def _aliased_span(text: str, update: Update, start: int, at: int, *, loose: bool
     return span
 
 
-def _own_extras(text: str, mine: _Span, at: int, *, loose: bool) -> list[_Span]:
-    """Return the extras groups between a Python name and its version: "celery[redis]>=5"."""
-    return [match.span() for match in _EXTRAS.finditer(text, mine[1], at)] if loose else []
+def _own_extras(text: str, mine: _Span, *, loose: bool) -> list[_Span]:
+    """Return the extras group right after a Python name: "celery[redis]>=5"."""
+    found = _EXTRAS.match(text, mine[1]) if loose else None
+    return [found.span()] if found else []
 
 
 def _new_item_between(text: str, mine: _Span, at: int) -> bool:
@@ -326,13 +334,25 @@ def _own_table(text: str, mine: _Span, at: int) -> list[_Span]:
 
     That is an inline table on the name's line, or the body of a [dependencies.name] table.
     """
-    line_start = text.rfind("\n", 0, mine[0]) + 1
-    if text.startswith("[", line_start):
+    if _header_of(text, mine):
         return [(mine[1], at)]
     opening = text.find("{", mine[1], at)
     if opening < 0 or "\n" in text[mine[1] : at]:
         return []
     return [(opening, at)]
+
+
+def _header_of(text: str, span: _Span) -> re.Match[str] | None:
+    """Return the TOML table header whose line holds *span*, if it is one."""
+    return _TOML_HEADER.match(text, text.rfind("\n", 0, span[0]) + 1)
+
+
+def _names_settings(text: str, mine: _Span) -> bool:
+    """Say whether a header names the tool, not a dependency: [tool.ruff] holds no version of it."""
+    header = _header_of(text, mine)
+    if header is None:
+        return False
+    return not text[header.start() : mine[0]].rstrip(".\"'").endswith(_DEPENDENCY_TABLES)
 
 
 def _inside_a_word(text: str, span: _Span) -> bool:

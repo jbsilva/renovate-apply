@@ -43,6 +43,10 @@ All notable changes to this project are documented here. The format is based on
 - Ctrl-C while a lock file is refreshed puts the manifest and the lock file back.
 - Work that was staged or edited while Renovate scanned could be committed with the first group. The
   working copy is checked again after the scan.
+- A `[tool.ruff]` table above the dependencies made ruff claim the version of every dependency below
+  it: the update stopped, or it edited another dependency of the same version.
+- An update was refused when its version was also in a settings table, such as `required-version` of
+  `[tool.ruff]`.
 
 ## [0.2.0] - 2026-11-13
 

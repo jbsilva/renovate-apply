@@ -355,3 +355,35 @@ def test_a_version_file_with_more_than_the_version_is_left_alone() -> None:
     )
     with pytest.raises(ReplaceError, match="is not in"):
         apply_to_text("3.14\n3.13\n", update)
+
+
+@pytest.mark.parametrize("floor", [">=0.8.0", ">=0.9.0"])
+def test_a_table_of_settings_does_not_claim_the_versions_below_it(floor: str) -> None:
+    """[tool.ruff] names ruff, and the first version after it is another dependency's."""
+    text = (
+        "[tool.ruff]\nline-length = 100\n\n"
+        f'[project]\ndependencies = ["mypy>=0.8.0", "ruff{floor}"]\n'
+    )
+    update = _update("ruff", (">=0.8.0", ">=0.9.0"), ("mypy",))
+    if floor == update.new_value:
+        with pytest.raises(ReplaceError, match="already updated"):
+            apply_to_text(text, update)
+    else:
+        assert apply_to_text(text, update) == text.replace("ruff>=0.8.0", "ruff>=0.9.0")
+
+
+def test_the_table_of_one_dependency_ends_at_the_next_header() -> None:
+    """The table that follows is another dependency's, with a version of its own."""
+    text = (
+        '[tool.poetry.dependencies.alpha]\nextras = ["bravo"]\nversion = "^1.0"\n'
+        '[tool.poetry.dependencies.bravo]\nversion = "^1.0"\n'
+    )
+    update = _update("alpha", ("^1.0", "^1.1"), ("bravo",), manager="poetry")
+    assert apply_to_text(text, update) == text.replace("^1.0", "^1.1", 1)
+
+
+def test_a_required_version_in_a_table_of_settings_is_not_the_dependency() -> None:
+    """Renovate reports the dependency, and not the setting that repeats its version."""
+    text = '[tool.poetry.dependencies]\nruff = "0.1.0"\n\n[tool.ruff]\nrequired-version = "0.1.0"\n'
+    update = _update("ruff", ("0.1.0", "0.2.0"), (), manager="poetry")
+    assert apply_to_text(text, update) == text.replace("0.1.0", "0.2.0", 1)
