@@ -535,6 +535,26 @@ def test_apply_to_text_says_so_when_the_text_has_already_moved() -> None:
         apply_to_text("nothing here\n", update)
 
 
+def test_apply_all_finds_the_second_use_after_a_line_above_it_gets_shorter() -> None:
+    """The search for the second use goes on from the first one, which has moved up since."""
+
+    def action(name: str, old: str, new: str) -> Update:
+        return docker_update(
+            manager="github-actions",
+            dep_name=name,
+            replace_string=f"{name}@{old}",
+            replace_template=f"{name}@{new}",
+        )
+
+    sha = "0123456789" * 4
+    text = f"- uses: a/setup@{sha}\n- uses: a/checkout@v4\n- uses: a/checkout@v4\n"
+    checkout = action("a/checkout", "v4", "v5")
+    updates = [checkout, action("a/setup", sha, "v5"), checkout]
+    assert apply_all(text, updates) == (
+        "- uses: a/setup@v5\n- uses: a/checkout@v5\n- uses: a/checkout@v5\n"
+    )
+
+
 def test_apply_all_edits_a_reference_that_is_really_in_the_file_twice() -> None:
     """An action used by two jobs is two updates and two lines, one edit each."""
     text = "  uses: a/b@aaa # v1\n  run: x\n  uses: a/b@aaa # v1\n"

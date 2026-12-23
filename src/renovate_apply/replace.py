@@ -151,6 +151,9 @@ def apply_all(text: str, updates: Sequence[Update], *, count: bool = True) -> st
         if at is None:
             continue
         text = text[:at] + replacement + text[at + len(search) :]
+        # An edit above the place where another text goes on from moves that place.
+        grown = len(replacement) - len(search)
+        resume = {other: end + grown if end > at else end for other, end in resume.items()}
         resume[key] = at + len(replacement)
     return text
 
