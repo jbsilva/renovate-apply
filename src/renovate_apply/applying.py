@@ -80,6 +80,9 @@ class Outcome:
     lost: list[Update] = field(default_factory=list)
     """The updates that failed."""
 
+    explained: set[tuple[str, str, str]] = field(default_factory=set)
+    """The updates that did not lock and whose reason was printed."""
+
     stopped: bool = False
     """Whether git failed, which stops the run."""
 
@@ -96,22 +99,23 @@ class Outcome:
         """Hold *updates* back, to be tried again at the end of the run."""
         self.waiting += [Held(update, reason) for update in updates]
 
+    def take(self, updates: Iterable[Update]) -> None:
+        """Take *updates* off the waiting list, to try them."""
+        mine = _ids(updates)
+        self.waiting = [held for held in self.waiting if id(held.update) not in mine]
+
     def missing(self, part: Part) -> Update | None:
         """Return an update that *part* is rebased onto and that is not in the tree, if any."""
-        absent = [*self.lost, *(held.update for held in self.waiting)]
-        return next(
-            (update.onto for update in part if any(update.onto is one for one in absent)),
-            None,
-        )
+        absent = _ids([*self.lost, *(held.update for held in self.waiting)])
+        return next((update.onto for update in part if id(update.onto) in absent), None)
 
 
 def perform(run: Run, groups: list[Group]) -> Outcome:
     """
     Apply each group in turn, as far as the run's mode says, and return what came of it.
 
-    A group that cannot be applied is reported and passed over, and the groups after it are still
-    applied. Each group is its own commit and its own set of files, so one of them failing says
-    nothing about the rest, and losing the whole run to one stale dependency helps nobody.
+    An update that cannot be applied is reported and passed over. The rest of its group and the
+    groups after it are still applied: losing the whole run to one stale dependency helps nobody.
 
     A git failure is the exception: it leaves that group staged, and the next commit would take it
     in under another message. The run stops there, and the groups not tried count as failed.
@@ -157,21 +161,17 @@ def _try_again(run: Run, outcome: Outcome, groups: list[Group]) -> None:
     for one in groups:
         if outcome.stopped:
             return
-        outcome.waiting = [
-            held for held in outcome.waiting if not any(held.update is mine for mine in one.updates)
-        ]
-        _attempt(run, one, outcome, again=True)
+        outcome.take(one.updates)
+        _attempt(run, one, outcome)
 
 
-def _attempt(run: Run, one: Group, outcome: Outcome, *, again: bool = False) -> None:
+def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
     """
     Apply as much of one group as can be applied, and add what came of it to *outcome*.
 
     An update rebased onto one that was not applied is held back, since the text it looks for was
     never written. So is one that does not lock: the edit is sound, the dependency tree is not
-    ready. When it is tried *again*, the reason has been printed already.
-
-    An edit that cannot be made fails, and the rest of its group goes on.
+    ready. An edit that cannot be made fails, and the rest of its group goes on.
     """
     parts: list[Part] = []
     for part in parts_of(one.updates):
@@ -187,18 +187,16 @@ def _attempt(run: Run, one: Group, outcome: Outcome, *, again: bool = False) -> 
     try:
         try:
             changed = _perform_group(run, ready)
-        except NoSolutionError as error:
+        except LockError as error:
             solution = _solve(run, ready, parts, error)
-            if not again:
-                _explain(message(ready, run.prefix)[0], solution, error)
-            left = [*part for part, _ in solution.left]
-            outcome.wait(left, HELD_NO_SOLUTION)
+            _explain(run, ready, solution, outcome)
             kept = _only(ready, solution.kept)
             changed = bool(kept.updates) and _perform_group(run, kept)
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         outcome.stopped = isinstance(error, GitError)
-        outcome.fail(ready.updates)
+        lost = _ids(held.update for held in outcome.waiting) | _ids(outcome.lost)
+        outcome.fail(update for update in ready.updates if id(update) not in lost)
     else:
         outcome.applied += changed
 
@@ -229,56 +227,124 @@ def _edit_error(run: Run, one: Group, parts: Sequence[Part]) -> ReplaceError | N
     return None
 
 
-def _explain(subject: str, solution: Solution, error: NoSolutionError) -> None:
-    """Say which updates of a group do not lock, with the package manager's reason for each."""
-    if solution.kept:
-        names = ", ".join(dict.fromkeys(one.dep_name for part, _ in solution.left for one in part))
-        reasons = "\n".join(dict.fromkeys(str(reason) for _, reason in solution.left))
-        said = f"does not lock, so it goes in without {names}. {reasons}"
-    else:
-        said = f"does not lock, undone. {error}"
-    err.print(f"renovate-apply: {subject} {said}", style="yellow")
-
-
-def _solve(run: Run, one: Group, parts: list[Part], whole: NoSolutionError) -> Solution:
+def _explain(run: Run, one: Group, solution: Solution, outcome: Outcome) -> None:
     """
-    Find the parts of a group that lock together, leaving every file as it was.
+    Hold back what does not lock, fail what the package manager could not process, and say why.
 
-    *whole* is what the package manager said about all of them.
+    A reason printed before is not printed again.
     """
-    root, tracked = run.root, partial(is_tracked, run.root)
-    movable = [
-        part
-        for part in parts
-        if refreshed_with(root, [update.package_file for update in part], tracked=tracked)
-    ]
-    fixed = [part for part in parts if not any(part is other for other in movable)]
-    lock_files = refreshed_with(root, one.package_files, tracked=tracked)
-    originals = snapshot(root, (*one.package_files, *lock_files))
+    subject = message(one, run.prefix)[0]
+    held = [(part, why) for part, why in solution.left if isinstance(why, NoSolutionError)]
+    failed = [(part, why) for part, why in solution.left if not isinstance(why, NoSolutionError)]
+    outcome.wait((*part for part, _ in held), HELD_NO_SOLUTION)
+    outcome.fail(*part for part, _ in failed)
+    new = {
+        (update.package_file, update.dep_name, update.target) for part, _ in held for update in part
+    }
+    if new - outcome.explained:
+        said = f"so it goes in without {_names(held)}" if solution.kept else "undone"
+        reasons = _reasons(held)
+        err.print(f"renovate-apply: {subject} does not lock, {said}. {reasons}", style="yellow")
+        outcome.explained |= new
+    if failed:
+        err.print(
+            f"renovate-apply: {subject}: could not lock {_names(failed)}. {_reasons(failed)}",
+            style="red",
+        )
 
-    def attempt(chosen: Sequence[Part]) -> NoSolutionError | None:
+
+def _names(left: Sequence[tuple[Part, LockError]]) -> str:
+    """Return the names of the updates left out, each once."""
+    return ", ".join(dict.fromkeys(update.dep_name for part, _ in left for update in part))
+
+
+def _reasons(left: Sequence[tuple[Part, LockError]]) -> str:
+    """Return what the package manager said about the updates left out, each reason once."""
+    return "\n".join(dict.fromkeys(str(reason) for _, reason in left))
+
+
+def _solve(run: Run, one: Group, parts: list[Part], whole: LockError) -> Solution:
+    """
+    Find the parts of a group that lock, one lock file at a time, leaving every file as it was.
+
+    *whole* is what the package manager said about all of them. A part that no lock file depends on
+    is always kept.
+    """
+    kept: list[Part] = []
+    left: list[tuple[Part, LockError]] = []
+    fixed, clusters = _by_lock_file(run, parts)
+    for cluster in clusters:
+        found = _solve_cluster(run, one, cluster, whole if len(clusters) == 1 else None)
+        kept += found.kept
+        left += found.left
+    return Solution([*fixed, *kept], left)
+
+
+def _by_lock_file(run: Run, parts: list[Part]) -> tuple[list[Part], list[list[Part]]]:
+    """Return the parts that no lock file depends on, and the others, together if they share one."""
+    fixed: list[Part] = []
+    clusters: list[tuple[set[str], list[Part]]] = []
+    for part in parts:
+        lock_files = set(_lock_files(run, [update.package_file for update in part]))
+        if not lock_files:
+            fixed.append(part)
+            continue
+        shared = [cluster for cluster in clusters if cluster[0] & lock_files]
+        clusters = [cluster for cluster in clusters if not cluster[0] & lock_files]
+        merged = [*some for _, some in shared]
+        clusters.append((lock_files.union(*(files for files, _ in shared)), [*merged, part]))
+    return fixed, [some for _, some in clusters]
+
+
+def _solve_cluster(run: Run, one: Group, parts: list[Part], whole: LockError | None) -> Solution:
+    """Find which of *parts*, which share a lock file, lock together."""
+    all_of_them = _only(one, parts)
+    originals = _state(run, all_of_them)
+
+    def attempt(chosen: Sequence[Part]) -> LockError | None:
         some = _only(one, chosen)
         try:
-            apply_group(root, some)
-            _refresh(run, some, one.package_files)
-        except NoSolutionError as error:
+            apply_group(run.root, some)
+            _refresh(run, some, some.package_files or all_of_them.package_files)
+        except LockError as error:
             return error
         finally:
-            restore(root, originals)
+            restore(run.root, originals)
         return None
 
-    if len(movable) > 1:
-        unsolved = attempt(())
-        if unsolved is not None:
-            # The manifest does not lock as it is, so no update is to blame and no part can lock.
-            return Solution([], [(part, unsolved) for part in parts])
-    return solve(fixed, movable, attempt, whole)
+    error = whole or attempt(parts)
+    if error is None:
+        return Solution(parts, [])
+    if len(parts) == 1:
+        return Solution([], [(parts[0], error)])
+    before = attempt(())
+    if not any(isinstance(one, NoSolutionError) for one in (error, before)) and before is not None:
+        # The package manager does not run at all, so asking it about each update tells nothing.
+        return Solution([], [(part, error) for part in parts])
+    return solve(parts, attempt, error, combine=before is None)
+
+
+def _state(run: Run, one: Group) -> dict[str, str]:
+    """Return what the package files of a group and their lock files hold now."""
+    return snapshot(run.root, (*one.package_files, *_lock_files(run, one.package_files)))
+
+
+def _lock_files(run: Run, package_files: Sequence[str]) -> tuple[str, ...]:
+    """Return the lock files that a change to *package_files* refreshes."""
+    if not run.lock:
+        return ()
+    return refreshed_with(run.root, package_files, tracked=partial(is_tracked, run.root))
 
 
 def _only(one: Group, parts: Sequence[Part]) -> Group:
     """Return the group of *parts*, in the order *one* has their updates."""
-    chosen = {id(update) for part in parts for update in part}
+    chosen = _ids(*part for part in parts)
     return gather([update for update in one.updates if id(update) in chosen])
+
+
+def _ids(updates: Iterable[Update]) -> frozenset[int]:
+    """Return which updates these are: two lines can hold equal ones."""
+    return frozenset(map(id, updates))
 
 
 def _perform_group(run: Run, one: Group) -> bool:

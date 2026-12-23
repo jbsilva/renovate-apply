@@ -131,9 +131,11 @@ refuses.
 Each try is one run of the package manager, or two for npm. One conflict in a group of ten updates
 takes about eight tries.
 
-A dry run does not refresh lock files, so it lists such an update as one it would apply. Any other
-failure of the package manager, for example a network error, fails the group instead. The group is
-still undone.
+A dry run does not refresh lock files, so it lists such an update as one it would apply.
+
+If the package manager fails for any other reason, for example a release that does not build, the
+update that causes it fails, and the rest of its group is applied. If the package manager does not
+run at all, for example without a network, the whole group fails and is undone.
 
 ## One line that two managers found
 

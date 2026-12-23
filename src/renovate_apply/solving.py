@@ -13,7 +13,7 @@ from itertools import combinations
 lazy from collections.abc import Callable, Iterable, Sequence
 
 from renovate_apply.placing import name_key
-lazy from renovate_apply.errors import NoSolutionError
+lazy from renovate_apply.errors import LockError
 lazy from renovate_apply.models import Update
 
 
@@ -22,7 +22,7 @@ _HOOK_WORDS = frozenset({"pre", "commit", "mirror", "mirrors"})
 
 type Part = tuple[Update, ...]
 # Locks the parts and undoes it: returns None when they lock, else what the package manager said.
-type Attempt = Callable[[Sequence[Part]], NoSolutionError | None]
+type Attempt = Callable[[Sequence[Part]], LockError | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +30,7 @@ class Solution:
     """The parts that lock together, and the ones left out with the reason for each."""
 
     kept: list[Part]
-    left: list[tuple[Part, NoSolutionError]]
+    left: list[tuple[Part, LockError]]
 
 
 def parts_of(updates: Sequence[Update]) -> list[Part]:
@@ -55,31 +55,35 @@ def parts_of(updates: Sequence[Update]) -> list[Part]:
 
 
 def solve(
-    fixed: Sequence[Part],
-    movable: Sequence[Part],
+    parts: Sequence[Part],
     attempt: Attempt,
-    whole: NoSolutionError,
+    whole: LockError,
+    *,
+    combine: bool = True,
 ) -> Solution:
     """
-    Return which of *movable* lock together, on top of *fixed*, which no lock file depends on.
+    Return which of *parts* lock together.
 
-    *whole* is why all of them together do not, which is what brought the caller here.
+    *whole* is why all of them together do not, which is what brought the caller here. Without
+    *combine*, parts that lock only together are not looked for.
 
     No update that is left out can be added on its own. When two updates exclude each other, the one
     the report lists first is kept.
     """
     kept: frozenset[int] = frozenset()
-    left = tuple(range(len(movable)))
-    search = _Search(fixed, movable, attempt, {frozenset(left): whole})
+    left = tuple(range(len(parts)))
+    search = _Search(parts, attempt, {frozenset(left): whole})
     while left:
-        added = search.halve(kept, left) or search.combine(kept, left)
+        added = search.halve(kept, left)
+        if not added and combine:
+            added = search.combine(kept, left)
         if not added:
             break
         kept |= added
         left = tuple(index for index in left if index not in kept)
     return Solution(
-        [*fixed, *(movable[index] for index in sorted(kept))],
-        [(movable[index], error) for index in left if (error := search.error(kept | {index}))],
+        [parts[index] for index in sorted(kept)],
+        [(parts[index], error) for index in left if (error := search.error(kept | {index}))],
     )
 
 
@@ -87,16 +91,14 @@ def solve(
 class _Search:
     """The attempts made so far: each one runs the package manager, so none is made twice."""
 
-    fixed: Sequence[Part]
-    movable: Sequence[Part]
+    parts: Sequence[Part]
     attempt: Attempt
-    tried: dict[frozenset[int], NoSolutionError | None]
+    tried: dict[frozenset[int], LockError | None]
 
-    def error(self, chosen: frozenset[int]) -> NoSolutionError | None:
+    def error(self, chosen: frozenset[int]) -> LockError | None:
         """Return why the *chosen* parts do not lock, or None when they do."""
         if chosen not in self.tried:
-            parts = [*self.fixed, *(self.movable[index] for index in sorted(chosen))]
-            self.tried[chosen] = self.attempt(parts)
+            self.tried[chosen] = self.attempt([self.parts[index] for index in sorted(chosen)])
         return self.tried[chosen]
 
     def halve(self, kept: frozenset[int], some: Sequence[int]) -> frozenset[int]:

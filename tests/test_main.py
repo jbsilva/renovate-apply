@@ -910,12 +910,12 @@ def test_a_major_is_held_when_the_minor_it_follows_does_not_lock(
     assert "mypy -> >=3 (rebased onto renovate/python, which was not applied)" in out
 
 
-def test_a_manifest_that_does_not_lock_at_all_is_not_searched(
+def test_a_manifest_that_does_not_lock_at_all_is_tried_without_combinations(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """With no update to blame, trying every part of the group would only take time."""
+    """One update can still repair the manifest, but pairs would only take time."""
     asked: list[set[str]] = []
 
     def refuses(new: set[str]) -> str:
@@ -926,9 +926,85 @@ def test_a_manifest_that_does_not_lock_at_all_is_not_searched(
     given_bumps(monkeypatch, *map(bump, ("faker", "mypy", "redis", "stubs")))
     assert run_cli(str(repo)) == 0
 
-    assert asked == [{"faker", "mypy", "redis", "stubs"}, set()]
+    assert len(asked) == 8
     assert "does not lock, undone. broken" in capsys.readouterr().err
     assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_an_update_that_repairs_the_manifest_is_applied(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tree does not lock before the run, and mypy never does."""
+
+    def refuses(new: set[str]) -> str | None:
+        return "broken" if "redis" not in new or "mypy" in new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, bump("faker"), bump("mypy"), bump("redis"))
+    assert run_cli(str(repo)) == 0
+    assert moved_in(repo) == ["faker", "redis"]
+
+
+def test_an_update_the_package_manager_cannot_process_fails_alone(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A release that does not build is not a conflict: it fails the run, not its group."""
+
+    def refuses(new: set[str]) -> str | None:
+        if "stubs" in new:
+            msg = "Failed to build stubs"
+            raise LockError(msg)
+        return "no" if "mypy" in new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, *map(bump, ("faker", "mypy", "redis", "stubs")))
+    assert run_cli(str(repo)) == 1
+
+    assert moved_in(repo) == ["faker", "redis"]
+    captured = capsys.readouterr()
+    assert "could not lock stubs. Failed to build stubs" in captured.err
+    assert "mypy -> >=2" in captured.out
+    assert "1 of 1 groups could not be applied in full" in captured.out
+
+
+def test_a_project_that_does_not_lock_does_not_stop_another(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Each lock file is searched on its own, and a file with none is not searched at all."""
+    given_a_resolver(repo, monkeypatch, lambda _new: None)
+    works = applying.refresh
+    (repo / "b").mkdir()
+    for name in ("pyproject.toml", "uv.lock"):
+        (repo / "b" / name).write_text(MANIFEST, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "add a second project")
+
+    def refresh(root: Path, package_files: Sequence[str], *args: object) -> tuple[str, ...]:
+        if "b/pyproject.toml" in package_files:
+            msg = "b is broken"
+            raise NoSolutionError(msg)
+        return works(root, package_files, *args)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(applying, "refresh", lambda *args, **_kwargs: refresh(*args))
+    report = report_for(
+        bump("redis"),
+        bump("redis", package_file="b/pyproject.toml"),
+        hook_update(branch_name="renovate/python"),
+    )
+    for manifest in report["repositories"]["local"]["packageFiles"]["pep621"]:
+        manifest["deps"] += [{"depName": name} for name in ("faker", "mypy", "stubs")]
+    monkeypatch.setattr(main_module, "scan", lambda *_args, **_kwargs: report)
+    assert run_cli(str(repo)) == 0
+
+    assert moved_in(repo) == ["redis"]
+    files = git(repo, "show", "--name-only", "--pretty=", "HEAD").stdout.split()
+    assert files == [".pre-commit-config.yaml", "pyproject.toml", "uv.lock"]
+    assert "b is broken" in capsys.readouterr().err
 
 
 def test_a_package_left_out_with_its_hook_is_named(

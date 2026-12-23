@@ -17,7 +17,8 @@ All notable changes to this project are documented here. The format is based on
 - One update that does not lock no longer holds back the rest of its group. The updates that
   conflict are found and left out, then tried again after the last group, on their own and together
   with the ones left out of other groups.
-- An update whose text is not in the file no longer fails the rest of its group.
+- An update whose text is not in the file, or whose release does not build, no longer fails the rest
+  of its group.
 
 ### Fixed
 

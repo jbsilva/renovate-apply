@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 import pytest
 from helpers import docker_update, hook_update, npm_lock_update
 
-from renovate_apply.errors import NoSolutionError
+from renovate_apply.errors import LockError, NoSolutionError
 from renovate_apply.models import Update
 from renovate_apply.solving import Part, Solution, parts_of, solve
 
@@ -27,15 +27,14 @@ def _solve(names: str, locks: Callable[[set[str]], bool]) -> tuple[list[str], li
     """Solve for one part per letter of *names*, and count the runs of the package manager."""
     runs = 0
 
-    def attempt(parts: Sequence[Part]) -> NoSolutionError | None:
+    def attempt(parts: Sequence[Part]) -> LockError | None:
         nonlocal runs
         runs += 1
         chosen = {update.dep_name for part in parts for update in part}
         return None if locks(chosen) else NoSolutionError("".join(sorted(chosen)))
 
-    solution: Solution = solve(
-        [], [(_package(name),) for name in names], attempt, NoSolutionError("whole")
-    )
+    parts = [(_package(name),) for name in names]
+    solution: Solution = solve(parts, attempt, NoSolutionError("whole"))
     kept = [part[0].dep_name for part in solution.kept]
     return kept, [part[0].dep_name for part, _ in solution.left], runs
 
@@ -78,11 +77,11 @@ def test_an_update_that_needs_a_later_one_is_kept() -> None:
 def test_each_update_left_out_has_its_own_reason() -> None:
     """The reason is for that update on top of the ones kept, not for the whole group."""
 
-    def attempt(parts: Sequence[Part]) -> NoSolutionError | None:
+    def attempt(parts: Sequence[Part]) -> LockError | None:
         chosen = "".join(update.dep_name for part in parts for update in part)
         return NoSolutionError(chosen) if set(chosen) & {"b", "d"} else None
 
-    solution = solve([], [(_package(name),) for name in "abcd"], attempt, NoSolutionError("whole"))
+    solution = solve([(_package(name),) for name in "abcd"], attempt, NoSolutionError("whole"))
     assert [str(reason) for _, reason in solution.left] == ["abc", "acd"]
 
 

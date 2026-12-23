@@ -176,7 +176,7 @@ If the package manager fails, the group is undone: its manifests and lock files 
 held before the group. A manifest left edited would otherwise fail the repository's own lock file
 hook at the next commit. When the package manager finds no solution, only the updates that conflict
 are [held back](../usage/held-back.md#updates-that-do-not-lock), and the rest of the group is
-committed. Any other failure fails the group.
+committed.
 
 !!! warning
 
