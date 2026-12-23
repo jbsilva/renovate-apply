@@ -1,10 +1,11 @@
 """
-What a run promises whatever conflicts it meets.
+What a run promises whatever conflicts it meets, checked over many made-up projects.
 
-The package manager is a set of rules here, so nothing runs and nothing is committed: each case is
-one project, a few lines with a few steps each, and the branches they are on.
+The package manager is a set of random rules here, so nothing runs and nothing is committed: each
+case is one project, a few lines with a few steps each, and the branches they are on.
 """
 
+import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -85,6 +86,67 @@ def _run(
     planned, _, order = chain_branches(updates)
     run = Run(project.root, "deps:", Mode.WRITE, lock=True, lock_files=("uv.lock",), drafts=None)
     return perform(run, group(planned, order)), planned
+
+
+def _random_rule(chance: random.Random) -> Rule:
+    """Return a rule set: caps, releases that need another, and releases that do not build."""
+    picks = [(name, version) for name in NAMES for version in (2, 3, 4)]
+    capped = chance.sample(picks, chance.randint(0, 3))
+    broken = chance.sample(picks, chance.randint(0, 1))
+    needs = [(*chance.choice(picks), *chance.choice(picks)) for _ in range(chance.randint(0, 2))]
+
+    def refuses(versions: Versions) -> LockError | None:
+        for name, version in broken:
+            if versions[name] == version:
+                return LockError(f"Failed to build {name}")
+        for name, version in capped:
+            if versions[name] == version:
+                return NoSolutionError(f"{name} is capped")
+        for name, version, other, least in needs:
+            if name != other and versions[name] == version and versions[other] < least:
+                return NoSolutionError(f"{name} needs {other}")
+        return None
+
+    return refuses
+
+
+def _random_updates(chance: random.Random) -> list[Update]:
+    """Return a report: each line has up to three steps, on a branch per step or per type."""
+    found: list[Update] = []
+    for name in chance.sample(NAMES, len(NAMES)):
+        shared = chance.random() < 0.5
+        for step in range(chance.randint(0, 3)):
+            branch = STEPS[step] if shared else f"{name}-{STEPS[step]}"
+            found.append(_step(name, step + 2, branch, STEPS[step]))
+    return found
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_every_update_is_applied_or_accounted_for(
+    seed: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tree locks, nothing is lost or listed twice, and no update left out could go in alone."""
+    chance = random.Random(seed)  # noqa: S311 - a repeatable case, not a secret
+    project = Project(tmp_path, _random_rule(chance))
+    outcome, planned = _run(project, monkeypatch, _random_updates(chance))
+
+    final = _versions(tmp_path)
+    assert project.refuses(final) is None
+    assert (tmp_path / "uv.lock").read_text(encoding="utf-8") == _text(final)
+
+    left = [*(held.update for held in outcome.held), *outcome.lost]
+    assert len({id(update) for update in left}) == len(left)
+    assert all(any(update is one for one in planned) for update in left)
+    for update in planned:
+        version = int(str(update.new_value).removeprefix(">="))
+        if not any(update is one for one in left):
+            assert final[update.dep_name] >= version
+        elif final[update.dep_name] < version:
+            alone = project.refuses({**final, update.dep_name: version})
+            assert alone is not None, f"{update.dep_name} {version} could go in"
+    assert project.runs < 120
 
 
 @pytest.mark.parametrize(
