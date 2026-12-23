@@ -212,6 +212,16 @@ def refresh(
     )
 
 
+def refreshed_with(
+    root: Path,
+    package_files: Sequence[str],
+    *,
+    tracked: Callable[[str], bool] = lambda _path: True,
+) -> tuple[str, ...]:
+    """Return the lock files that ``refresh`` would refresh for these package files."""
+    return tuple(target[2] for target in _targets(root, package_files) if tracked(target[2]))
+
+
 def maintenance_targets(
     root: Path,
     package_files: Sequence[tuple[str, str]],

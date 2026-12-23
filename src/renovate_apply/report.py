@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 
 from renovate_apply.errors import ReplaceError, ReportError
 from renovate_apply.lockfiles import can_move_in_lock, lock_file_of
-from renovate_apply.models import Group, Held, Update
+from renovate_apply.models import BRANCH_PREFIX, Group, Held, Update
 from renovate_apply.placing import PYTHON_MANAGERS, same_python_name
 from renovate_apply.replace import search_and_replacement
 
@@ -158,13 +158,15 @@ def chain_branches(
     order: list[tuple[str, str]] = []
     chains: dict[_Use, list[_Link]] = {}
     held_by: dict[int, Update] = {}
+    kept_as: dict[int, Update] = {}
     for update, first in zip(updates, repeats or [None] * len(updates), strict=True):
         if first is not None and id(first) in held_by:
             held.append((update, held_by[id(first)]))
             continue
         if first is not None:
             stand_in = replace(update, branch_name=first.branch_name)
-            chains.setdefault(_use(update), []).append(_Link(stand_in))
+            link = _Link(stand_in, writer=kept_as.get(id(first)))
+            chains.setdefault(_use(update), []).append(link)
             continue
         if update.is_lockfile_update:
             kept.append(update)
@@ -181,18 +183,21 @@ def chain_branches(
             held_by[id(update)] = chain[0].update
             continue
         kept.append(link.update)
+        kept_as[id(update)] = link.update
         chain.append(link)
         if link.onto is not None:
-            order.append((link.onto.branch_name, update.branch_name))
+            order.append((link.onto.update.branch_name, update.branch_name))
     return kept, held, order
 
 
 @dataclass(frozen=True, slots=True)
 class _Link:
-    """One branch's update of a use, and the update it was rebased onto, if any."""
+    """One branch's update of a use, and the link it was rebased onto, if any."""
 
     update: Update
-    onto: Update | None = None
+    onto: _Link | None = None
+    # For a repeat, the update of the other manager that makes the edit in its place.
+    writer: Update | None = None
 
 
 type _Use = tuple[str, str, str, str | None, str | None, str | None, int | None]
@@ -219,19 +224,21 @@ def _next_link(update: Update, chain: Sequence[_Link]) -> _Link | None:
     """Return *update* as the next link of its use's *chain*, or None when it is held."""
     if not chain:
         return _Link(update)
-    onto = chain[-1].update
+    last = chain[-1]
+    onto = last.update
     rank = _STEP_RANK.get(update.update_type, 0)
     if rank < max(_STEP_RANK.get(onto.update_type, 0), 1) or update.target == onto.target:
         return None
     try:
-        return _Link(_rebase(update, onto), onto)
+        return _Link(_rebase(update, last), last)
     except ReplaceError:
         # The update before it cannot be rendered. Its own group fails, and says why.
         return None
 
 
-def _rebase(update: Update, first: Update) -> Update:
-    """Return *update* as it reads once *first* has rewritten its text."""
+def _rebase(update: Update, link: _Link) -> Update:
+    """Return *update* as it reads once the update of *link* has rewritten its text."""
+    first = link.update
     return replace(
         update,
         current_value=first.new_value or update.current_value,
@@ -239,6 +246,7 @@ def _rebase(update: Update, first: Update) -> Update:
         replace_string=(
             None if update.replace_string is None else search_and_replacement(first)[1]
         ),
+        onto=link.writer or first,
     )
 
 
@@ -255,10 +263,13 @@ def group(updates: Sequence[Update], after: Sequence[tuple[str, str]] = ()) -> l
     waits: dict[str, tuple[str, ...]] = {}
     for before, later in after:
         waits[later] = (*waits.get(later, ()), before)
-    return [
-        Group(branch, tuple(branches[branch]), waits.get(branch, ()))
-        for branch in _ordered(list(branches), waits)
-    ]
+    return [Group(branch, tuple(branches[branch])) for branch in _ordered(list(branches), waits)]
+
+
+def gather(updates: Sequence[Update]) -> Group:
+    """Return one group of *updates*, named after every branch they come from."""
+    names = dict.fromkeys(update.branch_name.removeprefix(BRANCH_PREFIX) for update in updates)
+    return Group(f"{BRANCH_PREFIX}{' and '.join(names)}", tuple(updates))
 
 
 def _ordered(branches: list[str], waits: Mapping[str, Sequence[str]]) -> list[str]:

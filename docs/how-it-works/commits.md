@@ -9,6 +9,9 @@ icon: lucide/git-commit-horizontal
 Updates are grouped by the branch Renovate would have opened. Each group is one commit, over its own
 set of files. A grouped pull request merged on the server and a local run produce the same history.
 
+[Updates that do not lock](../usage/held-back.md#updates-that-do-not-lock) are the exception. The
+group is committed without them, and they can follow in a later commit of the same run.
+
 ## The message
 
 The subject says what a person needs in `git log --oneline`. The body lists the group, aligned:
@@ -171,8 +174,9 @@ group that no earlier group covers, read the lock file.
 
 If the package manager fails, the group is undone: its manifests and lock files go back to what they
 held before the group. A manifest left edited would otherwise fail the repository's own lock file
-hook at the next commit. When the package manager finds no solution, the group is
-[held back](../usage/held-back.md#updates-that-do-not-lock). Any other failure fails the group.
+hook at the next commit. When the package manager finds no solution, only the updates that conflict
+are [held back](../usage/held-back.md#updates-that-do-not-lock), and the rest of the group is
+committed. Any other failure fails the group.
 
 !!! warning
 

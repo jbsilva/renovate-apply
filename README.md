@@ -58,7 +58,8 @@ the new version or digest in it. That pair is Renovate's own auto-replace, hande
   package rules and versioning schemes all apply without being restated here
 - Holds every major back until you ask for it
 - Never skips your git hooks, and never commits anything it did not write
-- Never leaves a `pyproject.toml` that does not lock: such a group is undone and held back
+- Never leaves a `pyproject.toml` that does not lock: the updates that conflict are held back, and
+  the rest of their group is applied
 - `--dry-run` to read first, `--no-commit` or `--stage` to review everything at once
 
 ## Requirements
@@ -155,8 +156,8 @@ reason:
   transitive dependencies included. Any other lock file update, and every one under `--no-lock`, is
   held.
 - **Updates that do not lock**, where `uv lock` or `npm install` finds no solution for the new
-  version in the manifest. The group is undone, lock file included, and the package manager's
-  explanation is printed.
+  version in the manifest. The rest of the group is applied, and the package manager's explanation
+  is printed. They are tried again after the last group, on their own and together.
 - **A line two managers found**, when a regex manager in your Renovate configuration matches a line
   a built-in manager also reads. Renovate reports the line twice. The first update makes the edit,
   and the second is listed with it.

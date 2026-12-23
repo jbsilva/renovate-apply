@@ -19,6 +19,7 @@ from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Annotated
+lazy from collections.abc import Iterable, Sequence
 
 from cyclopts import App, Parameter
 from rich.console import Console
@@ -28,12 +29,13 @@ from renovate_apply.config import repository_defaults
 from renovate_apply.errors import GitError, LockError, NoSolutionError, RenovateApplyError
 from renovate_apply.files import apply_group, repeats_of, restore, snapshot
 from renovate_apply.git import commit, is_tracked, require_clean, require_repository, stage
-from renovate_apply.lockfiles import maintain, maintenance_targets, refresh
+from renovate_apply.lockfiles import maintain, maintenance_targets, refresh, refreshed_with
 from renovate_apply.messages import DEFAULT_PREFIX, body, message
 from renovate_apply.models import Held
 from renovate_apply.report import (
     HELD_NO_SOLUTION,
     chain_branches,
+    gather,
     group,
     held_collision,
     held_rebased,
@@ -45,7 +47,9 @@ from renovate_apply.report import (
     split_collisions,
 )
 from renovate_apply.scan import scan
-lazy from renovate_apply.models import Group
+from renovate_apply.solving import Solution, parts_of, solve
+lazy from renovate_apply.models import Group, Update
+lazy from renovate_apply.solving import Part
 
 
 app = App(
@@ -151,14 +155,13 @@ def apply_updates(  # noqa: PLR0913 - every argument is one switch of a single f
         raise SystemExit(1) from error
     run = _Run(root, prefix, mode, lock=lock, drafts={} if mode is Mode.DRY_RUN else None)
     outcome = _perform(run, groups)
-    total, failed = len(groups), len(outcome.failed)
-    applied = total - len(outcome.missing) - outcome.empty
+    total, failed, applied = len(groups), outcome.failed, outcome.applied
     if lock_maintenance and lock and not outcome.stopped:
         result = _maintain(run, found)
         total += result is not _Maintenance.NOTHING
         applied += result is _Maintenance.APPLIED
         failed += result is _Maintenance.FAILED
-    _report_held([*held, *outcome.held])
+    _report_held([*held, *outcome.waiting])
     _report_outcome(total=total, failed=failed, applied=applied, mode=mode)
     if failed:
         raise SystemExit(1)
@@ -228,33 +231,43 @@ class _Run:
 
 @dataclass(slots=True)
 class _Outcome:
-    """What became of the groups of one run that were not applied."""
+    """What became of the groups of one run."""
 
-    failed: list[Group] = field(default_factory=list)
-    held: list[Held] = field(default_factory=list)
-    missing: set[str] = field(default_factory=set)
-    """The branches whose edits are not in the tree: failed, held back, or never tried."""
+    applied: int = 0
+    waiting: list[Held] = field(default_factory=list)
+    """The updates that did not lock, and the ones rebased onto an update that was not applied."""
 
-    empty: int = 0
-    """The groups that changed no file, so there was nothing to commit."""
+    lost: list[Update] = field(default_factory=list)
+    """The updates of the groups that failed."""
 
     stopped: bool = False
     """Whether git failed, which stops the run."""
 
-    def fail(self, groups: list[Group]) -> None:
-        """Count *groups* as failed."""
-        self.failed += groups
-        self.missing.update(one.branch for one in groups)
+    @property
+    def failed(self) -> int:
+        """Return how many of Renovate's branches have an update that failed."""
+        return len({update.branch_name for update in self.lost})
 
-    def hold(self, one: Group, reason: str) -> None:
-        """Hold every update of *one* back, with *reason*."""
-        self.held += [Held(update, reason) for update in one.updates]
-        self.missing.add(one.branch)
+    def fail(self, groups: Sequence[Group]) -> None:
+        """Count *groups* as failed."""
+        self.lost += [*one.updates for one in groups]
+
+    def wait(self, updates: Iterable[Update], reason: str) -> None:
+        """Hold *updates* back, to be tried again at the end of the run."""
+        self.waiting += [Held(update, reason) for update in updates]
+
+    def missing(self, part: Part) -> Update | None:
+        """Return an update that *part* is rebased onto and that is not in the tree, if any."""
+        absent = [*self.lost, *(held.update for held in self.waiting)]
+        return next(
+            (update.onto for update in part if any(update.onto is one for one in absent)),
+            None,
+        )
 
 
 def _perform(run: _Run, groups: list[Group]) -> _Outcome:
     """
-    Apply each group in turn, as far as the run's mode says, and return what was not applied.
+    Apply each group in turn, as far as the run's mode says, and return what came of it.
 
     A group that cannot be applied is reported and passed over, and the groups after it are still
     applied. Each group is its own commit and its own set of files, so one of them failing says
@@ -262,34 +275,134 @@ def _perform(run: _Run, groups: list[Group]) -> _Outcome:
 
     A git failure is the exception: it leaves that group staged, and the next commit would take it
     in under another message. The run stops there, and the groups not tried count as failed.
-
-    A group that could not lock is held back rather than failed: the edit is sound, the dependency
-    tree is not ready. So is a group rebased onto a branch that was not applied, since the text it
-    looks for was never written.
     """
     outcome = _Outcome()
     for index, one in enumerate(groups):
-        missing = next((branch for branch in one.after if branch in outcome.missing), None)
-        if missing is not None:
-            outcome.hold(one, held_rebased(missing))
-            continue
-        try:
-            changed = _perform_group(run, one)
-        except NoSolutionError as error:
-            subject = message(one, run.prefix)[0]
-            err.print(f"renovate-apply: {subject} does not lock, undone. {error}", style="yellow")
-            outcome.hold(one, HELD_NO_SOLUTION)
-        except RenovateApplyError as error:
-            err.print(f"renovate-apply: {error}", style="red")
-            outcome.fail([one])
-            if isinstance(error, GitError):
-                outcome.stopped = True
-                outcome.fail(_stop(groups[index + 1 :]))
-                break
-        else:
-            if not changed:
-                outcome.empty += 1
+        _attempt(run, one, outcome)
+        if outcome.stopped:
+            outcome.fail(_stop(groups[index + 1 :]))
+            return outcome
+    _retry(run, outcome)
     return outcome
+
+
+def _retry(run: _Run, outcome: _Outcome) -> None:
+    """
+    Try the updates that did not lock again, now that the other groups are in the tree.
+
+    An update can need one from another branch: a plugin that allows the new major of its host, say.
+    Each branch is tried on its own first, to stay one commit. What still does not lock is then
+    tried across branches, because two updates can need each other.
+    """
+    moved = True
+    while moved and outcome.waiting and not outcome.stopped:
+        before = outcome.applied
+        if before:
+            _try_again(run, outcome, group([held.update for held in outcome.waiting]))
+        unsolved = [held.update for held in outcome.waiting if held.reason == HELD_NO_SOLUTION]
+        if outcome.applied == before and len({one.branch_name for one in unsolved}) > 1:
+            _try_again(run, outcome, [gather(unsolved)])
+        moved = outcome.applied > before
+
+
+def _try_again(run: _Run, outcome: _Outcome, groups: list[Group]) -> None:
+    """Take *groups* off the waiting list and try each again; what does not lock goes back on it."""
+    for one in groups:
+        if outcome.stopped:
+            return
+        outcome.waiting = [
+            held for held in outcome.waiting if not any(held.update is mine for mine in one.updates)
+        ]
+        _attempt(run, one, outcome, again=True)
+
+
+def _attempt(run: _Run, one: Group, outcome: _Outcome, *, again: bool = False) -> None:
+    """
+    Apply as much of one group as can be applied, and add what came of it to *outcome*.
+
+    An update rebased onto one that was not applied is held back, since the text it looks for was
+    never written. So is one that does not lock: the edit is sound, the dependency tree is not
+    ready. When it is tried *again*, the reason has been printed already.
+    """
+    parts: list[Part] = []
+    for part in parts_of(one.updates):
+        onto = outcome.missing(part)
+        if onto is None:
+            parts.append(part)
+        else:
+            outcome.wait(part, held_rebased(onto.branch_name))
+    if not parts:
+        return
+    ready = _only(one, parts)
+    try:
+        try:
+            changed = _perform_group(run, ready)
+        except NoSolutionError as error:
+            solution = _solve(run, ready, parts, error)
+            if not again:
+                _explain(message(ready, run.prefix)[0], solution, error)
+            left = [*part for part, _ in solution.left]
+            outcome.wait(left, HELD_NO_SOLUTION)
+            kept = _only(ready, solution.kept)
+            changed = bool(kept.updates) and _perform_group(run, kept)
+    except RenovateApplyError as error:
+        err.print(f"renovate-apply: {error}", style="red")
+        outcome.stopped = isinstance(error, GitError)
+        outcome.fail([ready])
+    else:
+        outcome.applied += changed
+
+
+def _explain(subject: str, solution: Solution, error: NoSolutionError) -> None:
+    """Say which updates of a group do not lock, with the package manager's reason for each."""
+    if solution.kept:
+        names = ", ".join(dict.fromkeys(one.dep_name for part, _ in solution.left for one in part))
+        reasons = "\n".join(dict.fromkeys(str(reason) for _, reason in solution.left))
+        said = f"does not lock, so it goes in without {names}. {reasons}"
+    else:
+        said = f"does not lock, undone. {error}"
+    err.print(f"renovate-apply: {subject} {said}", style="yellow")
+
+
+def _solve(run: _Run, one: Group, parts: list[Part], whole: NoSolutionError) -> Solution:
+    """
+    Find the parts of a group that lock together, leaving every file as it was.
+
+    *whole* is what the package manager said about all of them.
+    """
+    root, tracked = run.root, partial(is_tracked, run.root)
+    movable = [
+        part
+        for part in parts
+        if refreshed_with(root, [update.package_file for update in part], tracked=tracked)
+    ]
+    fixed = [part for part in parts if not any(part is other for other in movable)]
+    lock_files = refreshed_with(root, one.package_files, tracked=tracked)
+    originals = snapshot(root, (*one.package_files, *lock_files))
+
+    def attempt(chosen: Sequence[Part]) -> NoSolutionError | None:
+        some = _only(one, chosen)
+        try:
+            apply_group(root, some)
+            _refresh(run, some, one.package_files)
+        except NoSolutionError as error:
+            return error
+        finally:
+            restore(root, originals)
+        return None
+
+    if len(movable) > 1:
+        unsolved = attempt(())
+        if unsolved is not None:
+            # The manifest does not lock as it is, so no update is to blame and no part can lock.
+            return Solution([], [(part, unsolved) for part in parts])
+    return solve(fixed, movable, attempt, whole)
+
+
+def _only(one: Group, parts: Sequence[Part]) -> Group:
+    """Return the group of *parts*, in the order *one* has their updates."""
+    chosen = {id(update) for part in parts for update in part}
+    return gather([update for update in one.updates if id(update) in chosen])
 
 
 def _stop(rest: list[Group]) -> list[Group]:
@@ -310,7 +423,7 @@ def _perform_group(run: _Run, one: Group) -> bool:
         return True
     # The lock file is refreshed before the commit, so the manifest and the lock file that matches
     # it are one commit, which is how Renovate's own pull request carries them.
-    locks = _relock(root, one, originals) if run.lock else ()
+    locks = _relock(run, one, originals) if run.lock else ()
     after = snapshot(root, one.package_files)
     changed = [*(name for name, text in after.items() if text != originals[name]), *locks]
     if not changed:
@@ -337,7 +450,7 @@ def _announce(verb: str, one: Group, subject: str, locks: tuple[str, ...] = ()) 
         out.print(f"    {refreshed}  refreshed", style="dim")
 
 
-def _relock(root: Path, one: Group, originals: dict[str, str]) -> tuple[str, ...]:
+def _relock(run: _Run, one: Group, originals: dict[str, str]) -> tuple[str, ...]:
     """
     Refresh the lock files beside the edited manifests, or put the manifests back.
 
@@ -345,14 +458,19 @@ def _relock(root: Path, one: Group, originals: dict[str, str]) -> tuple[str, ...
     repository's own lock file hook, long after this run has ended.
     """
     try:
-        lock_updates = [update for update in one.updates if update.is_lockfile_update]
-        moved = [update for update in one.updates if not update.is_lockfile_update]
-        # Renovate only sees lock files in the repository; an ignored one is no part of the commit.
-        tracked = partial(is_tracked, root)
-        return refresh(root, one.package_files, lock_updates, moved=moved, tracked=tracked)
+        return _refresh(run, one, one.package_files)
     except LockError:
-        restore(root, originals)
+        restore(run.root, originals)
         raise
+
+
+def _refresh(run: _Run, one: Group, package_files: Sequence[str]) -> tuple[str, ...]:
+    """Refresh the lock files beside *package_files* for the updates of *one*."""
+    lock_updates = [update for update in one.updates if update.is_lockfile_update]
+    moved = [update for update in one.updates if not update.is_lockfile_update]
+    # Renovate only sees lock files in the repository; an ignored one is no part of the commit.
+    tracked = partial(is_tracked, run.root)
+    return refresh(run.root, package_files, lock_updates, moved=moved, tracked=tracked)
 
 
 class _Maintenance(Enum):

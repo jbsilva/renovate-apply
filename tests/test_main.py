@@ -1,6 +1,7 @@
 """The command itself, over a real repository, with the scan replaced by a report."""
 
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -685,6 +686,268 @@ def test_a_group_held_back_alone_leaves_nothing_to_apply(
     assert run_cli(str(repo)) == 0
 
     assert "Nothing to apply." in capsys.readouterr().out
+
+
+MANIFEST = """\
+[project]
+name = "x"
+dependencies = [
+    "faker>=1",
+    "mypy>=1",
+    "redis>=1",
+    "stubs>=1",
+]
+"""
+
+
+def bump(name: str, **overrides: object) -> Update:
+    """Return an update of one line of MANIFEST, from 1 to 2, in the group all of them share."""
+    fields: dict[str, object] = {
+        "dep_name": name,
+        "replace_string": None,
+        "current_value": ">=1",
+        "new_value": ">=2",
+    }
+    fields.update(overrides)
+    return manifest_update(**fields)
+
+
+def given_bumps(monkeypatch: pytest.MonkeyPatch, *updates: Update) -> None:
+    """Report *updates*, and every line of MANIFEST with no update, as Renovate lists them all."""
+    report = report_for(*updates)
+    (manifest,) = report["repositories"]["local"]["packageFiles"]["pep621"]
+    named = {dep["depName"] for dep in manifest["deps"]}
+    manifest["deps"] += [
+        {"depName": name} for name in ("faker", "mypy", "redis", "stubs") if name not in named
+    ]
+    monkeypatch.setattr(main_module, "scan", lambda *_args, **_kwargs: report)
+
+
+def given_a_resolver(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    refuses: Callable[[set[str]], str | None],
+) -> None:
+    """
+    Commit MANIFEST and stand in for uv: *refuses* gets the names at 2, and says why not, if so.
+
+    The lock file repeats the manifest, so a test sees whether the two of one commit match.
+    """
+    (repo / "pyproject.toml").write_text(MANIFEST, encoding="utf-8")
+    (repo / "uv.lock").write_text(MANIFEST, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "add a manifest")
+
+    def refresh(
+        root: Path, package_files: Sequence[str], *_args: object, **_kwargs: object
+    ) -> tuple[str, ...]:
+        if "pyproject.toml" not in package_files:
+            return ()
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+        reason = refuses(set(re.findall(r'"(\w+)>=2"', text)))
+        if reason is not None:
+            raise NoSolutionError(reason)
+        (root / "uv.lock").write_text(text, encoding="utf-8")
+        return ("uv.lock",)
+
+    monkeypatch.setattr(main_module, "refresh", refresh)
+
+
+def moved_in(repo: Path, commit: str = "HEAD") -> list[str]:
+    """Return the names at 2 in the manifest of *commit*, whose lock file has to match it."""
+    text = git(repo, "show", f"{commit}:pyproject.toml").stdout
+    assert git(repo, "show", f"{commit}:uv.lock").stdout == text
+    return re.findall(r'"(\w+)>=2"', text)
+
+
+@pytest.mark.parametrize("mode", ["--commit", "--stage", "--no-commit"])
+def test_one_conflict_does_not_hold_back_the_rest_of_its_group(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    """Only mypy is held, and the commit names only what it moved."""
+    given_a_resolver(repo, monkeypatch, lambda new: "stubs caps mypy" if "mypy" in new else None)
+    given_bumps(monkeypatch, *map(bump, ("faker", "mypy", "redis", "stubs")))
+    assert run_cli(str(repo), mode) == 0
+
+    captured = capsys.readouterr()
+    assert "does not lock, so it goes in without mypy. stubs caps mypy" in captured.err
+    assert captured.out.count("the lock file finds no solution") == 1
+    assert f"mypy -> >=2 ({HELD_NO_SOLUTION})" in captured.out
+    assert "mypy" not in captured.out.split("Held back")[0]
+    manifest = (repo / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.findall(r'"(\w+)>=2"', manifest) == ["faker", "redis", "stubs"]
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == manifest
+    if mode == "--commit":
+        assert moved_in(repo) == ["faker", "redis", "stubs"]
+        assert "mypy" not in git(repo, "log", "-1", "--format=%B").stdout
+        assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_a_hook_waits_with_the_package_of_the_same_tool(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The typos hook has nothing to do with mypy and goes in; a mypy hook would not."""
+    given_a_resolver(repo, monkeypatch, lambda new: "no" if "mypy" in new else None)
+    hooks = (repo / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    (repo / ".pre-commit-config.yaml").write_text(
+        hooks.replace("astral-sh/ruff-pre-commit", "pre-commit/mirrors-mypy"), encoding="utf-8"
+    )
+    git(repo, "commit", "-am", "use mypy")
+    given_bumps(
+        monkeypatch,
+        bump("mypy"),
+        bump("redis"),
+        hook_update(branch_name="renovate/python"),
+        hook_update(branch_name="renovate/python", dep_name="pre-commit/mirrors-mypy"),
+    )
+    assert run_cli(str(repo)) == 0
+
+    assert moved_in(repo) == ["redis"]
+    hooks = git(repo, "show", "HEAD:.pre-commit-config.yaml").stdout
+    assert "mirrors-mypy\n    rev: v0.16.5" in hooks
+    assert "typos\n    rev: v0.16.9" in hooks
+
+
+def test_a_group_that_a_later_group_unblocks_is_applied_after_it(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The stubs release that allows the new mypy is on another branch, later in the report."""
+
+    def refuses(new: set[str]) -> str | None:
+        return "stubs caps mypy" if "mypy" in new and "stubs" not in new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, bump("mypy"), bump("stubs", branch_name="renovate/stubs"))
+    assert run_cli(str(repo)) == 0
+
+    assert subjects(repo)[-2:] == ["deps: update stubs to >=2", "deps: update mypy to >=2"]
+    assert moved_in(repo) == ["mypy", "stubs"]
+    assert "Held back" not in capsys.readouterr().out
+
+
+def test_two_branches_that_need_each_other_are_one_commit(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Neither locks without the other, and redis never does."""
+
+    def refuses(new: set[str]) -> str | None:
+        return "no" if "redis" in new or ("mypy" in new) != ("stubs" in new) else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(
+        monkeypatch,
+        bump("mypy", branch_name="renovate/mypy"),
+        bump("redis", branch_name="renovate/redis"),
+        bump("stubs", branch_name="renovate/stubs"),
+    )
+    assert run_cli(str(repo)) == 0
+
+    assert subjects(repo)[2:] == ["deps: update mypy and stubs"]
+    assert moved_in(repo) == ["mypy", "stubs"]
+    held = capsys.readouterr().out.split("Held back:")[1]
+    assert "redis" in held
+    assert "mypy" not in held
+
+
+def test_a_major_is_held_when_the_minor_it_follows_does_not_lock(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the steps of that one line wait: the rest of the major's group goes in."""
+    given_a_resolver(repo, monkeypatch, lambda new: "no" if "mypy" in new else None)
+    major = {"branch_name": "renovate/major", "update_type": "major"}
+    given_bumps(
+        monkeypatch,
+        bump("mypy", dep_index=0),
+        bump("mypy", dep_index=0, new_value=">=3", **major),
+        bump("redis", **major),
+    )
+    assert run_cli(str(repo), "--major") == 0
+
+    assert moved_in(repo) == ["redis"]
+    out = capsys.readouterr().out
+    assert "mypy -> >=3 (rebased onto renovate/python, which was not applied)" in out
+
+
+def test_a_manifest_that_does_not_lock_at_all_is_not_searched(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With no update to blame, trying every part of the group would only take time."""
+    asked: list[set[str]] = []
+
+    def refuses(new: set[str]) -> str:
+        asked.append(new)
+        return "broken"
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, *map(bump, ("faker", "mypy", "redis", "stubs")))
+    assert run_cli(str(repo)) == 0
+
+    assert asked == [{"faker", "mypy", "redis", "stubs"}, set()]
+    assert "does not lock, undone. broken" in capsys.readouterr().err
+    assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_a_package_manager_that_stops_working_in_the_search_fails_the_group(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A network error says nothing about an update, so the search ends there, all undone."""
+
+    def refuses(new: set[str]) -> str | None:
+        if len(new) == 1:
+            msg = "Failed to fetch"
+            raise LockError(msg)
+        return "no" if new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    given_bumps(monkeypatch, bump("faker"), bump("mypy"))
+    assert run_cli(str(repo)) == 1
+
+    captured = capsys.readouterr()
+    assert "Failed to fetch" in captured.err
+    assert "1 of 1 groups could not be applied" in captured.out
+    assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_a_commit_that_fails_in_the_second_try_stops_the_run(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The index is left dirty, so no other group may be tried after it."""
+
+    def refuses(new: set[str]) -> str | None:
+        return "no" if new & {"mypy", "redis"} and "stubs" not in new else None
+
+    given_a_resolver(repo, monkeypatch, refuses)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\n! grep -q 'mypy>=2' pyproject.toml\n", encoding="utf-8")
+    hook.chmod(0o755)
+    given_bumps(
+        monkeypatch,
+        bump("mypy", branch_name="renovate/mypy"),
+        bump("redis", branch_name="renovate/redis"),
+        bump("stubs", branch_name="renovate/stubs"),
+    )
+    assert run_cli(str(repo)) == 1
+
+    assert moved_in(repo) == ["stubs"]
+    captured = capsys.readouterr()
+    assert "commit failed" in captured.err
+    assert "redis -> >=2" in captured.out
 
 
 def test_commits_a_lock_file_update_with_the_manifest_unchanged(

@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 
+BRANCH_PREFIX = "renovate/"
+
+
 @dataclass(frozen=True, slots=True)
 class Update:
     """One dependency Renovate would move, and everything needed to move it."""
@@ -94,6 +97,9 @@ class Update:
     Two lines can hold the same text, and this is the only thing that tells them apart.
     """
 
+    onto: Update | None = field(default=None, compare=False, repr=False)
+    """The update this one is rebased onto: it looks for the text that one writes."""
+
     @property
     def current(self) -> str:
         """Return what the file says now, for display; the locked version for a lock update."""
@@ -146,8 +152,6 @@ class Group:
 
     branch: str
     updates: tuple[Update, ...]
-    after: tuple[str, ...] = ()
-    """The branches whose edits this group's rebased updates look for."""
 
     @property
     def package_files(self) -> tuple[str, ...]:

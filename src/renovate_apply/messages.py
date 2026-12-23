@@ -9,6 +9,7 @@ The prefix is a setting because Renovate's own is: ``commitMessagePrefix: "deps:
 ``semanticCommits`` produce different first words, and a repository has one of them, not both.
 """
 
+from renovate_apply.models import BRANCH_PREFIX
 lazy from renovate_apply.models import Group, Update
 
 
@@ -17,7 +18,6 @@ DEFAULT_PREFIX = "deps:"
 DOCKER_MANAGERS = frozenset({"docker-compose", "dockerfile", "docker"})
 PRE_COMMIT_MANAGERS = frozenset({"pre-commit"})
 ACTION_MANAGERS = frozenset({"github-actions"})
-BRANCH_PREFIX = "renovate/"
 
 
 def subject(group: Group, prefix: str = DEFAULT_PREFIX) -> str:

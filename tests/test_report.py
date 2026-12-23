@@ -346,6 +346,14 @@ def test_chain_branches_chains_a_step_onto_the_branch_a_repeat_stands_for() -> N
     assert order == [("renovate/github-actions", "renovate/major-atuin")]
 
 
+def test_chain_branches_links_a_step_to_the_update_that_writes_its_text() -> None:
+    """A step after a repeat waits for the other manager's update, which makes the edit."""
+    minor, repeat = docker_update(), docker_update(manager="regex", branch_name="renovate/tools")
+    kept, _, _ = chain_branches([minor, repeat, major_update(manager="regex")], [None, minor, None])
+    assert kept[0].onto is None
+    assert kept[1].onto is kept[0]
+
+
 def test_chain_branches_holds_a_repeat_of_an_update_it_held() -> None:
     """A digest held behind the minor makes no edit, so its repeat neither stands in nor chains."""
     minor = docker_update()
@@ -420,10 +428,7 @@ def test_group_puts_a_branch_after_the_one_it_is_rebased_onto() -> None:
     other = hook_update(branch_name="renovate/major-atuin")
     minor = docker_update()
     groups = group([other, minor], after=[("renovate/stack-images", "renovate/major-atuin")])
-    assert [(one.branch, one.after) for one in groups] == [
-        ("renovate/stack-images", ()),
-        ("renovate/major-atuin", ("renovate/stack-images",)),
-    ]
+    assert [one.branch for one in groups] == ["renovate/stack-images", "renovate/major-atuin"]
 
 
 def test_group_keeps_the_report_order_in_a_cycle() -> None:

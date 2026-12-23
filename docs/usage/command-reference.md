@@ -76,7 +76,7 @@ Do not refresh the lock file beside an edited manifest: `uv lock` for a `pyproje
 it.
 
 Use this when the package manager is not installed, or when you want to update the lock file
-yourself. The commit will then hold a manifest whose lock file does not match it, and a group that
+yourself. The commit will then hold a manifest whose lock file does not match it, and an update that
 does not lock is not held back. See
 [Updates that do not lock](held-back.md#updates-that-do-not-lock).
 
@@ -139,5 +139,5 @@ Print the version, or the help.
 
 A run that applies three groups and fails on a fourth exits `1`. The three are still committed.
 
-A held-back update is not a failure. That includes a group that `uv lock` or `npm install` finds no
-solution for.
+A held-back update is not a failure. That includes an update that `uv lock` or `npm install` finds
+no solution for.

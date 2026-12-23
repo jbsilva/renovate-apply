@@ -90,22 +90,44 @@ package you depend on caps `opentelemetry-sdk` below the version Renovate propos
 finds no solution, and Renovate's own pull request would fail its lock file update. For npm, the
 same case is a peer dependency conflict, which npm reports as `ERESOLVE`.
 
-The group is undone: every file it edited is put back as it was, the lock file included. The package
-manager's explanation is printed, and the updates are listed with this reason:
+Only the updates that conflict are held. The tool runs the package manager with fewer and fewer
+updates of the group until it knows which ones do not lock, and commits the others. The package
+manager's explanation is printed, and the updates left out are listed with this reason:
 
 ```console
-renovate-apply: deps: update opentelemetry-python-monorepo does not lock, undone. uv lock failed in .:
+renovate-apply: deps: update python-development does not lock, so it goes in without mypy. uv lock failed in .:
 error: No solution found when resolving dependencies
 ...
+applied  deps: update python-development
+    faker  >=40.69.0 -> >=40.83.0
+    prek   >=0.6.0 -> >=0.6.2
+    uv.lock  refreshed
 
 Held back:
-  opentelemetry-sdk -> >=1.45.0 (the lock file finds no solution for it, see above)
+  mypy -> >=2.5.0 (the lock file finds no solution for it, see above)
 ```
 
-The run goes on with the other groups and does not fail because of this one. Run it again when the
+Some updates of a group are never split:
+
+- Two uses of one dependency in one directory.
+- A package and the pre-commit hook of the same tool, such as `ruff` and
+    `astral-sh/ruff-pre-commit`. If the package is held, the hook is held too.
+- A package and an image of the same name that go to the same version.
+
+If two updates exclude each other, the one that comes first in the report is applied.
+
+After the last group, the updates that did not lock are tried again, because a later group can
+remove the conflict. If two updates from different branches lock only together, for example a new
+major and the plugin that supports it, they are applied in one commit that names both branches.
+
+If nothing in the group locks, the group is undone: every file it edited is put back as it was, the
+lock file included. An update that does not lock does not fail the run. Run it again when the
 dependency that blocks the update releases a version that allows it.
 
-A dry run does not refresh lock files, so it lists such a group as one it would apply. Any other
+Each try is one run of the package manager. One conflict in a group of ten updates takes about
+eight.
+
+A dry run does not refresh lock files, so it lists such an update as one it would apply. Any other
 failure of the package manager, for example a network error, fails the group instead. The group is
 still undone.
 
@@ -161,8 +183,7 @@ branch for each major with `separateMultipleMajor`, and a patch branch before th
 
 A lock file update does not change the line in `package.json`, so it is not part of these steps.
 
-If the group of the minor fails or is held, the major has no line to apply to. The major is then
-held too:
+If the minor fails or is held, the major has no line to apply to. The major is then held too:
 
 ```console
 Held back:

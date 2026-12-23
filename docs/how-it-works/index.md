@@ -22,6 +22,7 @@ Each step lives in its own module, so a change in Renovate's output breaks one p
 | `replace.py`   | Turns one update into one text replacement.                                  |
 | `files.py`     | Reads and writes the package files.                                          |
 | `lockfiles.py` | Refreshes the lock file beside an edited manifest.                           |
+| `solving.py`   | Finds the updates of a group that lock, when the group as a whole does not.  |
 | `messages.py`  | Writes the commit subject and body.                                          |
 | `git.py`       | Checks the tree is clean, stages, commits.                                   |
 

@@ -28,6 +28,8 @@ branch. Each module owns one slice:
 - `lockfiles.py` - runs the package manager when an edited manifest has its lock file beside it, so
   the two are committed together, as Renovate's own pull request carries them. It also applies the
   lock file updates that need no manifest edit. Each package manager is one `Locker`.
+- `solving.py` - which updates of a group lock together, when the group as a whole does not. It only
+  decides; the package manager is the judge, and `main.py` hands it in as a function.
 - `messages.py` - the commit subject and body; `git.py` - the clean check, the staging, the commit.
 - `models.py` - `Update`, `Group`, `Held`; `errors.py` - the domain exception hierarchy.
 
