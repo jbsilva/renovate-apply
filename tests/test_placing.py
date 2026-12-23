@@ -404,3 +404,13 @@ def test_an_exact_version_is_not_the_end_of_a_range() -> None:
     text = '[dependencies]\nserde = "=1.0" # was >=1.0\n'
     update = _update("serde", ("=1.0", "=1.1"), (), manager="cargo", package_file="Cargo.toml")
     assert apply_to_text(text, update) == '[dependencies]\nserde = "=1.1" # was >=1.0\n'
+
+
+def test_a_reference_without_a_digest_is_not_the_one_with_a_digest() -> None:
+    """A new tag beside the old digest is a pair that does not exist."""
+    text = "FROM python:3.12@sha256:1111\nFROM python:3.12\n"
+    update = replace(
+        _update("python", ("3.12", "3.13"), (), manager="dockerfile", package_file="Dockerfile"),
+        replace_string="python:3.12",
+    )
+    assert apply_to_text(text, update) == "FROM python:3.12@sha256:1111\nFROM python:3.13\n"

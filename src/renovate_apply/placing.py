@@ -27,6 +27,9 @@ _VERSION_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP
 
 _VERSION_DIGITS = frozenset("0123456789.")
 
+# The same for a whole reference, which an @ goes on with a digest.
+_AFTER_TEXT = _VERSION_CHARS | {"@"}
+
 # What an image or action name is made of, so a match right after one is the tail of another name.
 _TOKEN_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ./_-@:")
 
@@ -86,15 +89,15 @@ def whole_copies(text: str, search: str, start: int) -> list[int]:
     """
     Return every place from *start* where *search* stands on its own, not inside a longer token.
 
-    redis:7.2 inside bitnami/redis:7.2 belongs to another image, and image@v5 at the start of
-    image@v5.1.0 is another version.
+    redis:7.2 inside bitnami/redis:7.2 belongs to another image, image@v5 at the start of
+    image@v5.1.0 is another version, and image:7.2@sha256:.. is pinned to a digest.
     """
     found: list[int] = []
     at = text.find(search, start)
     while at >= 0:
         after = at + len(search)
         joined_before = search[0].isalnum() and at > 0 and text[at - 1] in _TOKEN_CHARS
-        joined_after = search[-1].isalnum() and after < len(text) and text[after] in _VERSION_CHARS
+        joined_after = search[-1].isalnum() and after < len(text) and text[after] in _AFTER_TEXT
         if not (joined_before or joined_after):
             found.append(at)
         at = text.find(search, at + 1)

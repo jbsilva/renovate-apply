@@ -54,6 +54,7 @@ All notable changes to this project are documented here. The format is based on
 - TOML tables were not told apart in a file with Windows line endings.
 - An update was refused when an exact version, such as `=1.0`, was also the end of a range
   (`>=1.0`).
+- An update of an image was refused when the same image with a digest was in the file too.
 
 ## [0.2.0] - 2026-11-13
 
