@@ -85,6 +85,8 @@ Commit or stash them first:
  M stack/compose.yaml
 ```
 
+The check runs before the scan and again after it, because the scan leaves time to go on working.
+
 Untracked files are fine and do not stop a run. The commit stages the files the run wrote, by name,
 so nothing untracked can reach it.
 

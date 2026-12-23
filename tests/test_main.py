@@ -199,6 +199,24 @@ def test_defaults_come_from_the_repository_being_updated(
     assert subjects(repo)[-1] == "target: update ghcr.io/atuinsh/atuin to 18.22.0"
 
 
+def test_work_staged_during_the_scan_is_not_committed(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The scan can take a minute, and a commit takes the whole index."""
+
+    def scan(root: Path, **_kwargs: object) -> dict[str, object]:
+        (root / ".pre-commit-config.yaml").write_text("unfinished\n", encoding="utf-8")
+        git(root, "add", "-A")
+        return report_for(docker_update())
+
+    monkeypatch.setattr(main_module, "scan", scan)
+    assert run_cli(str(repo)) == 1
+    assert subjects(repo) == ["initial"]
+    assert "has changes to tracked files" in capsys.readouterr().err
+
+
 def test_an_interrupted_lock_leaves_the_working_copy_clean(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

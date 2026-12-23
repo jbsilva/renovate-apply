@@ -182,6 +182,8 @@ def _plan(  # noqa: PLR0913 - one argument per switch the command was given
 
     err.print(f"renovate-apply: scanning {root} ...", style="dim")
     report = scan(root, version=renovate_version, token=token)
+    if committing:
+        require_clean(root)  # again: the scan takes long enough for somebody to go on working
     for problem in problems(report):
         err.print(f"renovate-apply: renovate reported: {problem}", style="yellow")
 
