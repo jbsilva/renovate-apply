@@ -24,8 +24,9 @@ lazy from cyclopts.argument import ArgumentCollection
 MANIFEST = "pyproject.toml"
 SECTION = ("tool", "renovate-apply")
 
-# The repository being updated may be anyone's, so it must not pick the code npx runs or the token.
-USER_ONLY = frozenset({"renovate-version", "token"})
+# The repository being updated may be anyone's, so it must not pick the code npx runs, the token, or
+# another repository to change.
+USER_ONLY = frozenset({"directory", "renovate-version", "token"})
 
 
 class TargetToml(Toml):

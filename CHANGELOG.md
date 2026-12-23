@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   version was also replaced inside the digest and inside the dependency's name.
 - An update that moves a version and its digest fails when the file's text holds only one of them.
   Before, the new version was written beside the old digest.
+- `directory` is no longer read from the repository's `pyproject.toml`: it could send the run to
+  another repository.
 
 ## [0.2.0] - 2026-11-13
 

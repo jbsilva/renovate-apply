@@ -196,6 +196,28 @@ def test_defaults_come_from_the_repository_being_updated(
     assert subjects(repo)[-1] == "target: update ghcr.io/atuinsh/atuin to 18.22.0"
 
 
+def test_the_repository_cannot_send_the_run_to_another_repository(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A plain rnv updates the directory it is started in, whatever that directory's file says."""
+    other = tmp_path / "other"
+    git(repo, "clone", str(repo), str(other))
+    (repo / "pyproject.toml").write_text(
+        f"[tool.renovate-apply]\ndirectory = '{other}'\n", encoding="utf-8"
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "add settings")
+    monkeypatch.chdir(repo)
+    given_report(monkeypatch, docker_update())
+    assert run_cli() == 0
+    assert subjects(repo)[-1] == "deps: update ghcr.io/atuinsh/atuin to 18.22.0"
+    assert subjects(other) == ["initial"]
+    assert "ignoring directory" in capsys.readouterr().err
+
+
 def test_the_repository_cannot_pick_the_renovate_package_or_the_token(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,

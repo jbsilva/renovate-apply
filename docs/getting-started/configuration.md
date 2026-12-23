@@ -36,9 +36,10 @@ if you prefer `dry_run` to `dry-run`.
 | `skip`             | list of string | empty     | `--skip`             |
 | `prefix`           | string         | `"deps:"` | `--prefix`           |
 
-`--renovate-version` and `--token` are not read from the file. The repository you update can be
-anyone's, so its settings must not choose the package that `npx` runs or the token Renovate uses. If
-the file sets one of them, the run prints a warning and ignores it.
+`directory`, `--renovate-version` and `--token` are not read from the file. The repository you
+update can be anyone's, so its settings must not choose another repository to change, the package
+that `npx` runs, or the token Renovate uses. If the file sets one of them, the run prints a warning
+and ignores it.
 
 !!! note
 
