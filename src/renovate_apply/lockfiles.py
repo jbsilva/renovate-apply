@@ -229,7 +229,7 @@ def _targets(root: Path, package_files: Sequence[str], known: Sequence[str] = ()
             continue
         beside = joined(directory_of(package_file), locker.lock_file)
         for lock_file in dict.fromkeys((beside, *_covering(root, locker, package_file, known))):
-            if not (root / lock_file).exists():
+            if not (root / lock_file).is_file():
                 continue
             # The package manager writes both, or reads one of them to write the other.
             manifest = (

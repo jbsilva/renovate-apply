@@ -876,3 +876,15 @@ def test_maintain_refuses_a_manifest_that_is_outside_the_repository(tmp_path: Pa
     (root / "package.json").symlink_to(tmp_path / "package.json")
     with pytest.raises(LockError, match=r"package\.json is a link to a file outside"):
         maintain(root, [("npm", "package.json")])
+
+
+def test_only_files_in_the_repository_are_read(tmp_path: Path) -> None:
+    """A directory named uv.lock raised, and a link was read wherever it led."""
+    root = tmp_path / "repo"
+    (root / "uv.lock").mkdir(parents=True)
+    assert refreshed_with(root, ["pyproject.toml"]) == ()
+
+    (tmp_path / "outside.tf").write_text("", encoding="utf-8")
+    (root / "main.tf").symlink_to(tmp_path / "outside.tf")
+    (root / "own.tf").write_text("", encoding="utf-8")
+    assert TERRAFORM.files_in(root, "") == ["own.tf"]

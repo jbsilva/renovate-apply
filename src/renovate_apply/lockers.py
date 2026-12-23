@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 
-from renovate_apply.paths import directory_of, joined
+from renovate_apply.paths import directory_of, joined, leads_outside
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,8 +80,9 @@ class Locker:
             names = [name for name in names if self.reads(name)]
         else:
             names = [self.manifest, *self.inputs]
+        files = [joined(directory, name) for name in names]
         # is_file: an editor can leave a broken link that is named like the file, .#main.tf
-        return [joined(directory, name) for name in names if (root / directory / name).is_file()]
+        return [one for one in files if (root / one).is_file() and not leads_outside(root, one)]
 
 
 _UV_PATH = re.compile(r'\b(?:editable|virtual|directory) = "(?P<path>[^"]+)"')
