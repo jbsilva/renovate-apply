@@ -14,10 +14,10 @@ my best to fix real problems quickly.
 `renovate-apply` is pre-1.0 software and follows Semantic Versioning. Security fixes ship for the
 latest released line only. Upgrading is how you get the fix.
 
-| Version        | Supported          |
-| -------------- | ------------------ |
-| 0.1.0 (latest) | :white_check_mark: |
-| < 0.1.0        | :x:                |
+| Version            | Supported          |
+| ------------------ | ------------------ |
+| The latest release | :white_check_mark: |
+| Any older release  | :x:                |
 
 ## Reporting a Vulnerability
 

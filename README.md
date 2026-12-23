@@ -125,7 +125,8 @@ read alike: `deps:` for `commitMessagePrefix`, `build(deps):` for semantic commi
 
 ### Per-repository defaults
 
-Any option can be set once, in the `pyproject.toml` of the repository being updated:
+Any option, except `--token` and `--renovate-version`, can be set once, in the `pyproject.toml` of
+the repository being updated:
 
 ```toml
 [tool.renovate-apply]

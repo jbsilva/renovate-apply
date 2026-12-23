@@ -62,7 +62,7 @@ Everything is read through helpers that refuse a surprise rather than walk into 
 reads as empty. A key holding the wrong type stops the run:
 
 ```console
-renovate-apply: renovate reported: packageFiles.docker-compose is a str, not a list
+renovate-apply: packageFiles.docker-compose is a str, not a list
 ```
 
 This is deliberately all in one module. When Renovate changes the shape of its report, it fails

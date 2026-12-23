@@ -4,7 +4,8 @@ icon: lucide/shield-check
 
 # Code quality
 
-Every tool below runs as a git hook and again in CI, so a fork without hooks cannot skip one.
+Every tool below runs as a git hook. CI runs `ruff`, `ty` and `zizmor` again and fails on a finding.
+It does not fail on the others, so run the hooks before you open a pull request.
 
 | Tool           | What it is for                                       |
 | -------------- | ---------------------------------------------------- |

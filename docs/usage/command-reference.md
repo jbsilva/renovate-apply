@@ -10,8 +10,8 @@ icon: lucide/list
 rnv [DIRECTORY] [OPTIONS]
 ```
 
-Every flag here can also be a default in `pyproject.toml`. See
-[Configuration](../getting-started/configuration.md#per-repository-defaults).
+Every flag here, except `--token` and `--renovate-version`, can also be a default in
+`pyproject.toml`. See [Configuration](../getting-started/configuration.md#per-repository-defaults).
 
 ## Argument
 
