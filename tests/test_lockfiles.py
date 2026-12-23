@@ -856,3 +856,23 @@ def test_decided_by_names_every_file_of_the_projects_a_lock_file_covers(tmp_path
         "uv.lock",
         "app/pyproject.toml",
     ]
+
+
+def test_a_broken_link_to_a_lock_file_covers_nothing(tmp_path: Path) -> None:
+    """Reading it for the projects it covers raised, and the run ended with a traceback."""
+    with_uv_project(tmp_path)
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "uv.lock").symlink_to("gone")
+    known = ["uv.lock", "other/uv.lock"]
+    assert refreshed_with(tmp_path, ["pyproject.toml"], known=known) == ("uv.lock",)
+
+
+def test_maintain_refuses_a_manifest_that_is_outside_the_repository(tmp_path: Path) -> None:
+    """The package manager would write to it through the link."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    with_npm_project(root)
+    (root / "package.json").rename(tmp_path / "package.json")
+    (root / "package.json").symlink_to(tmp_path / "package.json")
+    with pytest.raises(LockError, match=r"package\.json is a link to a file outside"):
+        maintain(root, [("npm", "package.json")])

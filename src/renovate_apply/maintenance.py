@@ -28,13 +28,13 @@ def maintain_lock_files(run: Run, package_files: Sequence[tuple[str, str]]) -> M
     """Upgrade the lock file of each (manager, path) in *package_files*, as far as the mode says."""
     subject = f"{run.prefix} lock file maintenance".strip()
     tracked = run.lock_files.__contains__
-    targets = maintenance_targets(run.root, package_files, tracked=tracked)
-    if not targets:
-        return Maintenance.NOTHING
-    if run.mode is Mode.DRY_RUN:
-        _announce("would apply  ", subject, targets)
-        return Maintenance.APPLIED
     try:
+        targets = maintenance_targets(run.root, package_files, tracked=tracked)
+        if not targets:
+            return Maintenance.NOTHING
+        if run.mode is Mode.DRY_RUN:
+            _announce("would apply  ", subject, targets)
+            return Maintenance.APPLIED
         changed = maintain(run.root, package_files, tracked=tracked)
         if not changed:
             _announce("unchanged  ", subject, ())

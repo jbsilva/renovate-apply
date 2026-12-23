@@ -199,6 +199,32 @@ def test_defaults_come_from_the_repository_being_updated(
     assert subjects(repo)[-1] == "target: update ghcr.io/atuinsh/atuin to 18.22.0"
 
 
+@pytest.mark.parametrize("linked", ["pyproject.toml", "uv.lock"])
+def test_a_link_out_of_the_repository_is_not_followed(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    linked: str,
+) -> None:
+    """The edit would change a file of somebody else, and no commit could hold it."""
+    texts = {"pyproject.toml": 'name = "x"\n', "uv.lock": "version = 1\n"}
+    for name, text in texts.items():
+        (repo / name).write_text(text, encoding="utf-8")
+    outside = tmp_path / "outside"
+    (repo / linked).rename(outside)
+    (repo / linked).symlink_to(outside)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "add a link")
+    given_report(monkeypatch, manifest_update(), docker_update())
+
+    assert run_cli(str(repo)) == 1
+    assert outside.read_text(encoding="utf-8") == texts[linked]
+    assert git(repo, "status", "--porcelain").stdout == ""
+    assert subjects(repo)[-1] == "deps: update ghcr.io/atuinsh/atuin to 18.22.0"
+    assert f"{linked} is a link to a file outside" in capsys.readouterr().err
+
+
 def test_work_staged_during_the_scan_is_not_committed(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -10,6 +10,7 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from renovate_apply.errors import ReplaceError
+from renovate_apply.paths import leads_outside
 from renovate_apply.replace import apply_all, same_edit
 lazy from renovate_apply.models import Group, Update
 
@@ -43,7 +44,7 @@ def apply_group(
             if update.package_file == package_file and not update.is_lockfile_update
         ]
         known = drafts or {}
-        text = known[package_file] if package_file in known else _read(root / package_file)
+        text = known[package_file] if package_file in known else _read(root, package_file)
         originals[package_file] = text
         edited[package_file] = apply_all(text, mine)
     if drafts is None:
@@ -58,7 +59,7 @@ def _write_all(root: Path, edited: Mapping[str, str], originals: Mapping[str, st
     written: dict[str, str] = {}
     try:
         for package_file, text in edited.items():
-            _write(root / package_file, text)
+            _write(root, package_file, text)
             written[package_file] = originals[package_file]
     except ReplaceError:
         restore(root, written)
@@ -128,7 +129,7 @@ def _same_edit(
         return False
     if one.package_file not in texts:
         try:
-            texts[one.package_file] = _read(root / one.package_file)
+            texts[one.package_file] = _read(root, one.package_file)
         except ReplaceError:
             return False  # the group that edits this file fails on it, and the others go on
     return same_edit(texts[one.package_file], one, other, uses=(one_use, other_use))
@@ -136,17 +137,18 @@ def _same_edit(
 
 def snapshot(root: Path, package_files: Sequence[str]) -> dict[str, str]:
     """Return what each package file holds now, for ``restore`` to put back."""
-    return {package_file: _read(root / package_file) for package_file in package_files}
+    return {package_file: _read(root, package_file) for package_file in package_files}
 
 
 def restore(root: Path, originals: Mapping[str, str]) -> None:
     """Write back what ``snapshot`` read, undoing a group that cannot be finished."""
     for package_file, text in originals.items():
-        _write(root / package_file, text)
+        _write(root, package_file, text)
 
 
-def _read(path: Path) -> str:
+def _read(root: Path, package_file: str) -> str:
     """Read a package file, saying which one when it cannot be read."""
+    path = _inside(root, package_file)
     try:
         return path.read_text(encoding=ENCODING, newline="")
     except (OSError, UnicodeDecodeError) as error:
@@ -154,10 +156,19 @@ def _read(path: Path) -> str:
         raise ReplaceError(msg) from error
 
 
-def _write(path: Path, text: str) -> None:
+def _write(root: Path, package_file: str, text: str) -> None:
     """Write a package file back, saying which one when it cannot be written."""
+    path = _inside(root, package_file)
     try:
         path.write_text(text, encoding=ENCODING, newline="")
     except OSError as error:
         msg = f"cannot write {path}: {error}"
         raise ReplaceError(msg) from error
+
+
+def _inside(root: Path, package_file: str) -> Path:
+    """Return where a package file is, refusing a link out of the repository: no commit holds it."""
+    if leads_outside(root, package_file):
+        msg = f"{package_file} is a link to a file outside the repository"
+        raise ReplaceError(msg)
+    return root / package_file

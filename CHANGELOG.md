@@ -48,6 +48,7 @@ All notable changes to this project are documented here. The format is based on
 - An update was refused when its version was also in a settings table, such as `required-version` of
   `[tool.ruff]`.
 - A dependency used twice was updated once when the same group made a line above it shorter.
+- An edit went through a symbolic link to a file outside the repository.
 
 ## [0.2.0] - 2026-11-13
 

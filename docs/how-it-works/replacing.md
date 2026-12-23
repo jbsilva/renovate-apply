@@ -139,6 +139,9 @@ No fallback, no fuzzy match, no second guess. A file that no longer matches the 
 report no longer describes, and widening the search to "probably this line" is how a wrong version
 gets written into somebody's infrastructure.
 
+An update whose file, or lock file, is a symbolic link to a place outside the repository fails too.
+The edit would change a file that no commit holds.
+
 ## One dependency, used twice
 
 Renovate reports a dependency once per use, not once per line. An action two jobs run comes back as

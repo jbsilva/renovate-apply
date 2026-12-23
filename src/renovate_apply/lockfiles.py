@@ -33,7 +33,7 @@ lazy from collections.abc import Callable, Sequence
 from renovate_apply import programs
 from renovate_apply.errors import LockError, NoSolutionError
 from renovate_apply.lockers import NPM, UV, locker_for, owner_of
-from renovate_apply.paths import directory_of, joined
+from renovate_apply.paths import directory_of, joined, leads_outside
 lazy from renovate_apply.lockers import Locker
 lazy from renovate_apply.models import Update
 
@@ -231,6 +231,16 @@ def _targets(root: Path, package_files: Sequence[str], known: Sequence[str] = ()
         for lock_file in dict.fromkeys((beside, *_covering(root, locker, package_file, known))):
             if not (root / lock_file).exists():
                 continue
+            # The package manager writes both, or reads one of them to write the other.
+            manifest = (
+                package_file
+                if locker.patterns
+                else joined(directory_of(lock_file), locker.manifest)
+            )
+            for file in (lock_file, manifest):
+                if leads_outside(root, file):
+                    msg = f"{file} is a link to a file outside the repository"
+                    raise LockError(msg)
             owner = owner_of(root / lock_file, path.name)
             before = found[lock_file].package_files if lock_file in found else ()
             found[lock_file] = _Target(
@@ -250,6 +260,8 @@ def _covering(root: Path, locker: Locker, package_file: str, known: Sequence[str
         for lock_file in known
         if PurePosixPath(lock_file).name == locker.lock_file
         and directory_of(lock_file) != directory_of(package_file)
+        and (root / lock_file).is_file()
+        and not leads_outside(root, lock_file)
         and directory in locker.covers(root, lock_file)
     ]
 
