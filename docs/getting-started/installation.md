@@ -51,8 +51,8 @@ The scan is a real Renovate run, so Renovate has to be available.
 === "Let npx fetch it"
 
     Install [Node.js](https://nodejs.org) and do nothing else. Without a `renovate` on `PATH`, the tool
-    calls `npx --yes --package renovate@latest -- renovate`, which downloads and caches the package on
-    first use.
+    calls `npx --yes --prefer-online --package renovate@latest -- renovate`, which downloads and caches
+    the package on first use.
 
 To pin a version instead of using whatever is installed, pass `--renovate-version`. That always goes
 through `npx`:

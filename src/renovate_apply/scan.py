@@ -62,7 +62,17 @@ def renovate_command(version: str | None) -> list[str]:
     if not shutil.which("npx"):
         msg = "neither 'renovate' nor 'npx' is on PATH; install Node.js or renovate itself"
         raise ScanError(msg)
-    return ["npx", "--yes", "--package", f"renovate@{version or 'latest'}", "--", "renovate"]
+    # --prefer-online forces npx's installer to revalidate the full registry metadata too; its own
+    # lookup already does, so a release published within npm's cache window otherwise fails ETARGET.
+    return [
+        "npx",
+        "--yes",
+        "--prefer-online",
+        "--package",
+        f"renovate@{version or 'latest'}",
+        "--",
+        "renovate",
+    ]
 
 
 def scan(root: Path, *, version: str | None = None, token: str | None = None) -> dict[str, object]:

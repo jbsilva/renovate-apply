@@ -50,7 +50,15 @@ def test_renovate_command_prefers_one_already_installed(monkeypatch: pytest.Monk
 def test_renovate_command_asks_npx_for_a_named_version(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pinning a version has to go through npx, whatever is installed."""
     monkeypatch.setattr(shutil, "which", lambda _name: f"/usr/bin/{_name}")
-    assert renovate_command("43.224.0")[:4] == ["npx", "--yes", "--package", "renovate@43.224.0"]
+    assert renovate_command("43.224.0") == [
+        "npx",
+        "--yes",
+        "--prefer-online",
+        "--package",
+        "renovate@43.224.0",
+        "--",
+        "renovate",
+    ]
 
 
 def test_renovate_command_falls_back_to_npx(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,7 +68,15 @@ def test_renovate_command_falls_back_to_npx(monkeypatch: pytest.MonkeyPatch) -> 
         "which",
         lambda _name: None if _name == "renovate" else "/usr/bin/npx",
     )
-    assert renovate_command(None)[3] == "renovate@latest"
+    assert renovate_command(None) == [
+        "npx",
+        "--yes",
+        "--prefer-online",
+        "--package",
+        "renovate@latest",
+        "--",
+        "renovate",
+    ]
 
 
 def test_renovate_command_says_what_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
