@@ -51,7 +51,7 @@ _WORD_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS
 
 # A TOML table header on a line of its own: [dependencies] or [dependencies.serde].
 _TOML_HEADER = re.compile(
-    r"^[ \t]*(?P<header>\[\[?[^\[\]\n]+\]\]?)[ \t]*(?:#[^\n]*)?$", re.MULTILINE
+    r"^[ \t]*(?P<header>\[\[?[^\[\]\r\n]+\]\]?)[ \t]*(?:#[^\r\n]*)?\r?$", re.MULTILINE
 )
 
 # How the tables end that hold one table per dependency: Pipenv calls them packages.

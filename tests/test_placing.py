@@ -387,3 +387,13 @@ def test_a_required_version_in_a_table_of_settings_is_not_the_dependency() -> No
     text = '[tool.poetry.dependencies]\nruff = "0.1.0"\n\n[tool.ruff]\nrequired-version = "0.1.0"\n'
     update = _update("ruff", ("0.1.0", "0.2.0"), (), manager="poetry")
     assert apply_to_text(text, update) == text.replace("0.1.0", "0.2.0", 1)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+def test_a_table_header_is_found_whatever_ends_its_line(ending: str) -> None:
+    """A file with Windows line endings keeps them, so the headers are read with them."""
+    text = '[dependencies]\nserde = "1.0"\n\n[dev-dependencies]\nserde = "1.0"\n'
+    update = _update("serde", ("1.0", "1.1"), (), manager="cargo", package_file="Cargo.toml")
+    update = replace(update, dep_type="dependencies")
+    expected = text.replace("1.0", "1.1", 1).replace("\n", ending)
+    assert apply_to_text(text.replace("\n", ending), update) == expected

@@ -51,6 +51,7 @@ All notable changes to this project are documented here. The format is based on
 - An edit went through a symbolic link to a file outside the repository.
 - With `--major`, a new version could be written beside the digest that another branch had just
   pinned for the old version.
+- TOML tables were not told apart in a file with Windows line endings.
 
 ## [0.2.0] - 2026-11-13
 
