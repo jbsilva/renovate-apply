@@ -387,6 +387,13 @@ def test_chain_branches_rebases_each_major_onto_the_one_before_it() -> None:
     ]
 
 
+def test_chain_branches_holds_a_major_after_a_later_major() -> None:
+    """The report lists the smaller step first; in any other order it would write a downgrade."""
+    later = docker_update(update_type="major", branch_name="renovate/10", new_value="v10.0.0")
+    earlier = replace(later, branch_name="renovate/9", new_value="v9.0.0")
+    assert chain_branches([later, earlier]) == ([later], [(earlier, later)], [])
+
+
 def test_a_rebased_npm_major_does_not_look_for_the_hash_of_the_minor() -> None:
     """The report gives the hash of each npm release, and package.json holds none of them."""
     minor = npm_lock_update(

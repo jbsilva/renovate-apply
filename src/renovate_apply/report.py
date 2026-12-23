@@ -6,6 +6,7 @@ narrows the JSON into the typed objects in ``models``, so a shape Renovate chang
 loudly in this one module instead of halfway through an edit.
 """
 
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
@@ -236,6 +237,8 @@ def _next_link(update: Update, chain: Sequence[_Link]) -> _Link | None:
     rank = _STEP_RANK.get(update.update_type, 0)
     if rank < max(_STEP_RANK.get(onto.update_type, 0), 1) or update.target == onto.target:
         return None
+    if update.update_type == onto.update_type and _numbers(update) <= _numbers(onto):
+        return None
     try:
         rebased = _rebase(update, last)
     except ReplaceError:
@@ -245,6 +248,13 @@ def _next_link(update: Update, chain: Sequence[_Link]) -> _Link | None:
         # The step before it brings a digest, and the report has none for this version.
         return None
     return _Link(rebased, last)
+
+
+def _numbers(update: Update) -> list[int]:
+    """Return the numbers of the version an update goes to, to compare two steps of one size."""
+    return [
+        int(number) for number in re.findall(r"\d+", update.new_version or update.new_value or "")
+    ]
 
 
 def _rebase(update: Update, link: _Link) -> Update:

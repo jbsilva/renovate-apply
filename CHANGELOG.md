@@ -57,6 +57,8 @@ All notable changes to this project are documented here. The format is based on
 - An update of an image was refused when the same image with a digest was in the file too.
 - A line that two managers found was updated twice, and failed, when it was the second of two equal
   lines and one manager found only that one.
+- With `--major`, two majors of one line that the report lists out of order no longer write a
+  downgrade. The earlier one is held.
 
 ## [0.2.0] - 2026-11-13
 
