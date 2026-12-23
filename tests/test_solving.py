@@ -66,6 +66,29 @@ def test_two_updates_that_need_each_other_are_kept_together(names: str) -> None:
     assert sorted(left) == ["x", "z"]
 
 
+def test_a_family_named_in_the_errors_is_kept_together() -> None:
+    """Three updates that need each other, among two that never lock: no pair would find them."""
+    names = ["ng-core", "x", "ng-common", "y", "ng-router"]
+    family = {"ng-core", "ng-common", "ng-router"}
+
+    def attempt(parts: Sequence[Part]) -> LockError | None:
+        chosen = {update.dep_name for part in parts for update in part}
+        if chosen & {"x", "y"}:
+            return NoSolutionError("capped")
+        absent = sorted(family - chosen) if chosen else []
+        return NoSolutionError(f"needs {absent[0]}==2") if absent else None
+
+    solution = solve([(_package(name),) for name in names], attempt, NoSolutionError("whole"))
+    assert {part[0].dep_name for part in solution.kept} == family
+
+
+def test_many_updates_that_never_lock_are_not_tried_in_pairs() -> None:
+    """Each try is a run of the package manager, so the search stays linear."""
+    kept, left, runs = _solve("abcdefghijklmnopqrst", lambda _chosen: False)
+    assert (kept, len(left)) == ([], 20)
+    assert runs < 80
+
+
 def test_an_update_that_needs_a_later_one_is_kept() -> None:
     """The first pass meets a before the c it needs, so what fails is tried again."""
     kept, left, _ = _solve(
@@ -132,3 +155,33 @@ def test_a_package_and_an_image_move_together_only_to_one_version(
     image = docker_update(dep_name="docker.io/redis", new_value="v2.0.0")
     expected = [(client, image)] if together else [(client,), (image,)]
     assert parts_of([client, image]) == expected
+
+
+def test_a_family_is_found_by_the_names_the_package_manager_normalizes() -> None:
+    """The file says foo_a, and uv says foo-a."""
+    names = ["foo_a", *"abcdefghijk", "foo_b"]
+    family = {"foo_a", "foo_b"}
+
+    def attempt(parts: Sequence[Part]) -> LockError | None:
+        chosen = {update.dep_name for part in parts for update in part}
+        if chosen <= family and len(chosen) != 1:
+            return None
+        return NoSolutionError("foo-a==2 needs foo-b==2" if chosen & family else "capped")
+
+    solution = solve([(_package(name),) for name in names], attempt, NoSolutionError("whole"))
+    assert {part[0].dep_name for part in solution.kept} == family
+
+
+def test_a_name_inside_a_longer_name_is_not_named() -> None:
+    """An error about @angular/core says nothing about core, which does not lock at all."""
+    names = ["@angular/core", *"abcdefgh", "core", "@angular/common"]
+    family = {"@angular/core", "@angular/common"}
+
+    def attempt(parts: Sequence[Part]) -> LockError | None:
+        chosen = {update.dep_name for part in parts for update in part}
+        if chosen <= family and len(chosen) != 1:
+            return None
+        return NoSolutionError("peer @angular/common@2 from @angular/core@2. See the log.")
+
+    solution = solve([(_package(name),) for name in names], attempt, NoSolutionError("whole"))
+    assert {part[0].dep_name for part in solution.kept} == family

@@ -20,6 +20,9 @@ lazy from renovate_apply.models import Update
 # The words a pre-commit hook's repository adds to the name of the tool it runs.
 _HOOK_WORDS = frozenset({"pre", "commit", "mirror", "mirrors"})
 
+# The most parts that are tried in pairs: beyond it, the pairs take longer than they are worth.
+_FEW = 8
+
 type Part = tuple[Update, ...]
 # Locks the parts and undoes it: returns None when they lock, else what the package manager said.
 type Attempt = Callable[[Sequence[Part]], LockError | None]
@@ -65,7 +68,7 @@ def solve(
     Return which of *parts* lock together.
 
     *whole* is why all of them together do not, which is what brought the caller here. Without
-    *combine*, parts that lock only together are not looked for.
+    *combine*, parts that lock only together are not looked for until one part locks.
 
     No update that is left out can be added on its own. When two updates exclude each other, the one
     the report lists first is kept.
@@ -75,8 +78,8 @@ def solve(
     search = _Search(parts, attempt, {frozenset(left): whole})
     while left:
         added = search.halve(kept, left)
-        if not added and combine:
-            added = search.combine(kept, left)
+        if not added and (combine or kept):
+            added = search.follow(kept, left) or search.combine(kept, left)
         if not added:
             break
         kept |= added
@@ -111,14 +114,46 @@ class _Search:
         first = self.halve(kept, some[:half])
         return first | self.halve(kept | first, some[half:])
 
+    def follow(self, kept: frozenset[int], left: Sequence[int]) -> frozenset[int]:
+        """
+        Return parts of *left* that lock only together, found by the names in each error.
+
+        A package that needs its family at one version fails with the name of the one that is not.
+        """
+        for start in left:
+            chosen = frozenset({start})
+            while (error := self.error(kept | chosen)) is not None:
+                said = str(error).lower()
+                named = {index for index in left if self._named(index, said)} - chosen
+                if not named:
+                    break
+                chosen |= named
+            else:
+                return chosen
+        return frozenset()
+
+    def _named(self, index: int, said: str) -> bool:
+        """Say whether a part has a package that the lowercase text *said* names."""
+        names = {
+            spelled.lower()
+            for update in self.parts[index]
+            for name in (update.dep_name, update.package_name)
+            if name
+            for spelled in (name, name_key(name, update.manager))
+        }
+        # core is not named by @angular/core or by core.js, but by a sentence that ends in "core."
+        return any(
+            re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.\w)", said) for name in names
+        )
+
     def combine(self, kept: frozenset[int], left: Sequence[int]) -> frozenset[int]:
         """
-        Return parts of *left* that lock only together, such as two packages released in step.
+        Return parts of *left* that lock only together, when no error names the other.
 
-        Tries all but one, then each pair, and not every combination: each try is a run of the
-        package manager.
+        Tries all but one, then each pair of a few, and not every combination: each try is a run of
+        the package manager.
         """
-        for size in dict.fromkeys((len(left) - 1, 2)):
+        for size in (len(left) - 1, *((2,) if len(left) <= _FEW else ())):
             for some in combinations(left, size) if size > 1 else ():
                 if self.error(kept.union(some)) is None:
                     return frozenset(some)

@@ -120,6 +120,10 @@ After the last group, the updates that did not lock are tried again, because a l
 remove the conflict. If two updates from different branches lock only together, for example a new
 major and the plugin that supports it, they are applied in one commit that names both branches.
 
+The search does not try every combination. It finds updates that need each other when the package
+manager's error names them, when only one other update is in the way, or when there are few enough
+left to try them in pairs.
+
 If nothing in the group locks, the group is undone: every file it edited is put back as it was, the
 lock file included. An update that does not lock does not fail the run. Run it again when the
 dependency that blocks the update releases a version that allows it.
