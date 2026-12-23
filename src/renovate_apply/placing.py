@@ -192,8 +192,8 @@ def _toml_tables(text: str, table: str, name: str) -> list[_Span]:
     A target table, [target.'cfg(unix)'.dependencies], has the same depType as [dependencies].
     """
     target = r"(?:target\.(?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^.\]\s]+)\.)?"
-    own = rf'(?:\.{re.escape(name)}|\."{re.escape(name)}")?'
-    header = re.compile(rf"\[{target}{re.escape(table)}{own}\]")
+    own = rf"(?:\s*\.\s*(?P<quote>[\"']?){re.escape(name)}(?P=quote))?"
+    header = re.compile(rf"\[\s*{target}{re.escape(table)}{own}\s*\]")
     found: list[_Span] = []
     for line in _TOML_HEADER.finditer(text):
         if header.fullmatch(line.group("header")):
@@ -364,7 +364,7 @@ def _names_settings(text: str, mine: _Span) -> bool:
     header = _header_of(text, mine)
     if header is None:
         return False
-    return not text[header.start() : mine[0]].rstrip(".\"'").endswith(_DEPENDENCY_TABLES)
+    return not text[header.start() : mine[0]].rstrip(" \t.\"'").endswith(_DEPENDENCY_TABLES)
 
 
 def _inside_a_word(text: str, span: _Span) -> bool:

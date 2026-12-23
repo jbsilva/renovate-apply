@@ -61,6 +61,8 @@ All notable changes to this project are documented here. The format is based on
   downgrade. The earlier one is held.
 - The image of a GitHub action that is written as `docker://image:tag` is updated.
 - A version was found inside a longer one: `7.2` in `7.2_alpine`, and `v1.0` in `dev1.0`.
+- TOML table headers with spaces or single quotes, such as `[dev-dependencies.'serde']`, are
+  recognized. Before, the version could be written in another table.
 
 ## [0.2.0] - 2026-11-13
 

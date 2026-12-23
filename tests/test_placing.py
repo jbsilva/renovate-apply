@@ -443,3 +443,29 @@ def test_a_reference_inside_a_longer_tag_is_refused() -> None:
     update = replace(_update("redis", ("7.2", "7.4"), ()), replace_string="redis:7.2")
     with pytest.raises(ReplaceError):
         apply_to_text("FROM redis:7.2_alpine\n", update)
+
+
+@pytest.mark.parametrize("header", ["[ dev-dependencies ]", "[dev-dependencies . serde]"])
+def test_a_table_is_found_with_spaces_in_its_header(header: str) -> None:
+    """TOML allows them inside the brackets and around each dot."""
+    key = "version" if "serde" in header else "serde"
+    text = f'[dependencies]\nserde = "1.0"\n\n{header}\n{key} = "1.0"\n'
+    update = _update("serde", ("1.0", "1.1"), (), manager="cargo", package_file="Cargo.toml")
+    before, _, after = text.rpartition("1.0")
+    expected = f"{before}1.1{after}"
+    assert apply_to_text(text, replace(update, dep_type="dev-dependencies")) == expected
+
+
+def test_a_table_named_in_single_quotes_is_the_one_of_the_dependency() -> None:
+    """Without it, the version was looked for in the whole file, and written in another table."""
+    text = '[dependencies]\nserde = "1.0"\n\n[dev-dependencies.\'serde\']\nversion = "2.0"\n'
+    update = _update("serde", ("1.0", "1.1"), (), manager="cargo", package_file="Cargo.toml")
+    with pytest.raises(ReplaceError):
+        apply_to_text(text, replace(update, dep_type="dev-dependencies"))
+
+
+def test_a_poetry_table_is_found_with_spaces_around_its_dots() -> None:
+    """The spaces hid the word that says it is a table of dependencies."""
+    text = '[tool.poetry.dependencies . requests]\nversion = "^2.31"\n'
+    update = _update("requests", ("^2.31", "^2.32"), (), manager="poetry")
+    assert apply_to_text(text, update) == text.replace("^2.31", "^2.32")
