@@ -414,3 +414,15 @@ def test_a_reference_without_a_digest_is_not_the_one_with_a_digest() -> None:
         replace_string="python:3.12",
     )
     assert apply_to_text(text, update) == "FROM python:3.12@sha256:1111\nFROM python:3.13\n"
+
+
+def test_an_image_after_docker_is_the_whole_reference() -> None:
+    """Renovate reports the image of a GitHub action without the docker:// before it."""
+    update = replace(
+        _update(
+            "alpine", ("3.18", "3.19"), (), manager="github-actions", package_file="action.yml"
+        ),
+        replace_string="alpine:3.18",
+    )
+    text = "runs:\n  image: docker://alpine:3.18\n"
+    assert apply_to_text(text, update) == "runs:\n  image: docker://alpine:3.19\n"

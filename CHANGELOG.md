@@ -59,6 +59,7 @@ All notable changes to this project are documented here. The format is based on
   lines and one manager found only that one.
 - With `--major`, two majors of one line that the report lists out of order no longer write a
   downgrade. The earlier one is held.
+- The image of a GitHub action that is written as `docker://image:tag` is updated.
 
 ## [0.2.0] - 2026-11-13
 

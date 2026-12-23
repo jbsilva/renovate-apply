@@ -96,7 +96,12 @@ def whole_copies(text: str, search: str, start: int) -> list[int]:
     at = text.find(search, start)
     while at >= 0:
         after = at + len(search)
-        joined_before = search[0].isalnum() and at > 0 and text[at - 1] in _TOKEN_CHARS
+        joined_before = (
+            search[0].isalnum()
+            and at > 0
+            and text[at - 1] in _TOKEN_CHARS
+            and not text.endswith("docker://", 0, at)
+        )
         joined_after = search[-1].isalnum() and after < len(text) and text[after] in _AFTER_TEXT
         if not (joined_before or joined_after):
             found.append(at)
