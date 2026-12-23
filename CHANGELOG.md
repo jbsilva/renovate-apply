@@ -38,6 +38,7 @@ All notable changes to this project are documented here. The format is based on
   another repository.
 - Windows: `npm`, `npx` and a `renovate` installed with npm are found. They are `.cmd` files there.
 - Output that is not UTF-8 no longer stops the run in the middle of a group.
+- Ctrl-C while a lock file is refreshed puts the manifest and the lock file back.
 
 ## [0.2.0] - 2026-11-13
 

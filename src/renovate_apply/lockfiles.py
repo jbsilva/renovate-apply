@@ -357,7 +357,7 @@ def _each(
     try:
         for target in targets:
             action(target)
-    except LockError:
+    except BaseException:  # Ctrl-C too, or the next run refuses the changed files
         for lock_file, content in before.items():
             (root / lock_file).write_bytes(content)
         raise

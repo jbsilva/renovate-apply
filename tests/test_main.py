@@ -19,7 +19,9 @@ from helpers import (
 
 from renovate_apply import (
     applying,
+    lockfiles,
     main as main_module,
+    programs,
 )
 from renovate_apply.applying import NOTHING_LEFT
 from renovate_apply.errors import LockError, NoSolutionError
@@ -194,6 +196,26 @@ def test_defaults_come_from_the_repository_being_updated(
     assert run_cli(str(repo)) == 0
 
     assert subjects(repo)[-1] == "target: update ghcr.io/atuinsh/atuin to 18.22.0"
+
+
+def test_an_interrupted_lock_leaves_the_working_copy_clean(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C comes while the package manager runs, and the next run needs a clean tree."""
+    (repo / "pyproject.toml").write_text('name = "x"\n', encoding="utf-8")
+    (repo / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "add a manifest")
+
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        (repo / "uv.lock").write_text("half", encoding="utf-8")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(lockfiles, "_run", interrupted)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    given_report(monkeypatch, manifest_update())
+    assert run_cli(str(repo)) == 130
+    assert git(repo, "status", "--porcelain").stdout == ""
 
 
 def test_the_repository_cannot_send_the_run_to_another_repository(
