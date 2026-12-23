@@ -204,6 +204,61 @@ def test_search_and_replacement_substitutes_every_copy_of_the_version() -> None:
     assert search_and_replacement(update)[1] == "https://e.com/v1.2.4/tool-1.2.4.tgz"
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        pytest.param(
+            {"replace_string": "postgres:17@sha256:17ab17", "new_digest": "sha256:cd34"},
+            "postgres:18@sha256:cd34",
+            id="digest-that-moves",
+        ),
+        pytest.param(
+            {"replace_string": "postgres:17@sha256:17ab17", "new_digest": None},
+            "postgres:18@sha256:17ab17",
+            id="digest-that-stays",
+        ),
+        pytest.param(
+            {"replace_string": "postgres17:17", "dep_name": "postgres17", "current_digest": None},
+            "postgres17:18",
+            id="name",
+        ),
+        pytest.param(
+            {"replace_string": "v17.1/tool-17.1", "dep_name": "tool-17", "current_value": "17.1"},
+            "v18/tool-18",
+            id="name-that-runs-into-the-version",
+        ),
+    ],
+)
+def test_a_version_inside_the_digest_or_the_name_is_not_the_version(
+    fields: dict[str, str | None], expected: str
+) -> None:
+    """Changing it there writes a digest, or a name, that does not exist."""
+    given: dict[str, str | None] = {
+        "dep_name": "postgres",
+        "current_value": "17",
+        "new_value": "18",
+        "current_digest": "sha256:17ab17" if "@" in str(fields["replace_string"]) else None,
+        "new_digest": None,
+        "replace_template": None,
+    }
+    update = docker_update(**(given | fields))
+    assert search_and_replacement(update)[1] == expected
+
+
+@pytest.mark.parametrize("found", [None, "x: 1.0"])
+def test_a_version_is_not_written_without_the_digest_that_moves_with_it(found: str | None) -> None:
+    """A new version beside the old digest is a pair that does not exist."""
+    update = hook_update(
+        current_value="1.0",
+        new_value="1.1",
+        current_digest="sha256:old",
+        new_digest="sha256:new",
+        replace_string=found,
+    )
+    with pytest.raises(ReplaceError, match="'sha256:old' also has to change"):
+        search_and_replacement(update)
+
+
 def test_search_and_replacement_writes_the_package_name_the_template_asks_for() -> None:
     """A regex manager can name a dependency apart from the image it pulls."""
     update = docker_update(
@@ -258,7 +313,7 @@ def test_apply_to_text_edits_text_that_stands_on_its_own(
     """A replaceString inside a longer name or version is not this dependency's line."""
     old = search.rsplit(":", 1)[-1].rsplit("@", 1)[-1]
     update = docker_update(
-        dep_name=search,
+        dep_name=search.removesuffix(old)[:-1],
         replace_string=search,
         replace_template=None,
         current_value=old,

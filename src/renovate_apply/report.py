@@ -14,7 +14,7 @@ from renovate_apply.errors import ReplaceError, ReportError
 from renovate_apply.lockfiles import can_move_in_lock, lock_file_of
 from renovate_apply.models import BRANCH_PREFIX, Group, Held, Update
 from renovate_apply.placing import PYTHON_MANAGERS, same_python_name
-from renovate_apply.replace import search_and_replacement
+from renovate_apply.replace import search_and_replacement, sized_digest
 
 
 # The local platform always names the one repository it reads "local".
@@ -239,13 +239,17 @@ def _next_link(update: Update, chain: Sequence[_Link]) -> _Link | None:
 def _rebase(update: Update, link: _Link) -> Update:
     """Return *update* as it reads once the update of *link* has rewritten its text."""
     first = link.update
+    written = search_and_replacement(first)[1]
+    digest = update.current_digest
+    if first.new_digest:
+        # npm reports the hash of each release, which package.json does not hold.
+        new = sized_digest(first)
+        digest = new if new and new in written else None
     return replace(
         update,
         current_value=first.new_value or update.current_value,
-        current_digest=first.new_digest or update.current_digest,
-        replace_string=(
-            None if update.replace_string is None else search_and_replacement(first)[1]
-        ),
+        current_digest=digest,
+        replace_string=None if update.replace_string is None else written,
         onto=link.writer or first,
     )
 

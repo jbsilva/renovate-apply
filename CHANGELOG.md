@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format is based on
 - npm: a peer dependency conflict is found before the commit. Before, npm accepted it with a
   warning, and `npm ci` refused the lock file.
 - A failed `git ls-files` stops the run. Before, no lock file was refreshed.
+- A custom manager with no `autoReplaceStringTemplate` could write a digest that does not exist: the
+  version was also replaced inside the digest and inside the dependency's name.
+- An update that moves a version and its digest fails when the file's text holds only one of them.
+  Before, the new version was written beside the old digest.
 
 ## [0.2.0] - 2026-11-13
 

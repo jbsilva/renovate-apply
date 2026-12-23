@@ -7,6 +7,7 @@ from helpers import docker_update, hook_update, npm_lock_update, report_for
 
 from renovate_apply.errors import ReportError
 from renovate_apply.models import Update
+from renovate_apply.replace import apply_to_text
 from renovate_apply.report import (
     HELD_LOCKFILE,
     HELD_MAJOR,
@@ -384,6 +385,30 @@ def test_chain_branches_rebases_each_major_onto_the_one_before_it() -> None:
         ("renovate/stack-images", "renovate/major-atuin"),
         ("renovate/major-atuin", "renovate/major-20"),
     ]
+
+
+def test_a_rebased_npm_major_does_not_look_for_the_hash_of_the_minor() -> None:
+    """The report gives the hash of each npm release, and package.json holds none of them."""
+    minor = npm_lock_update(
+        dep_name="react",
+        current_value="17.0.0",
+        new_value="17.0.2",
+        new_digest="sha512-minor",
+        is_lockfile_update=False,
+    )
+    major = replace(
+        minor,
+        update_type="major",
+        branch_name="renovate/major",
+        new_value="19.3.1",
+        new_digest="sha512-major",
+    )
+    kept, held, _ = chain_branches([minor, major])
+    assert held == []
+    text = '{"dependencies": {"react": "17.0.0"}}'
+    for update in kept:
+        text = apply_to_text(text, update)
+    assert text == '{"dependencies": {"react": "19.3.1"}}'
 
 
 def test_chain_branches_rebases_a_minor_onto_the_patch_before_it() -> None:

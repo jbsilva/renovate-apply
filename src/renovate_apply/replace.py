@@ -163,18 +163,43 @@ def _replacement_string(update: Update, search: str) -> str:
     """Render the template, or substitute the version and the digest into the text found."""
     if update.replace_template:
         return render(update.replace_template, template_values(update))
+    moved = _moved_texts(update, search)
+    # A version can also be a part of the digest or of the name, where it is not the version.
+    fixed = [update.current_digest, update.package_name, update.dep_name]
+    texts = {text: text for text in fixed if text} | moved
+    # tool-1 in "tool-1.2.3" is not the name: the version starts inside it.
+    pattern = "|".join(
+        re.escape(text) + ("" if text in moved else r"(?!\.?\d)")
+        for text in sorted(texts, key=len, reverse=True)
+    )
     # Every copy, as Renovate's autoReplaceGlobalMatch does by default: a URL can hold the version
     # twice. A repository that turns it off says so only in its configuration, not in the report.
-    replacement = search
-    if _moves(update.current_value, update.new_value):
-        replacement = replacement.replace(str(update.current_value), str(update.new_value))
-    new_digest = _sized_digest(update)
-    if _moves(update.current_digest, new_digest):
-        replacement = replacement.replace(str(update.current_digest), str(new_digest))
-    return replacement
+    return re.sub(pattern, lambda found: texts[found[0]], search)
 
 
-def _sized_digest(update: Update) -> str | None:
+def _moved_texts(update: Update, search: str) -> dict[str, str]:
+    """
+    Return each text that the update changes, with its new text.
+
+    Raises when *search* does not hold one of them. Writing the other alone would pair a new version
+    with an old digest, which Renovate finds and undoes when it reads the file again.
+    """
+    moved: dict[str, str] = {}
+    pairs = (
+        (update.current_value, update.new_value),
+        (update.current_digest, sized_digest(update)),
+    )
+    for current, new in pairs:
+        if not current or not new or current == new:
+            continue
+        if current not in search:
+            msg = f"{update.dep_name}: {current!r} also has to change, and it is not in {search!r}"
+            raise ReplaceError(msg)
+        moved[current] = new
+    return moved
+
+
+def sized_digest(update: Update) -> str | None:
     """
     Return the new digest as long as the current one, for the managers whose files hold it short.
 
