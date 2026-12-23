@@ -8,9 +8,14 @@ after ``report`` has to know the report's shape.
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+lazy from collections.abc import Mapping
 
 
 BRANCH_PREFIX = "renovate/"
+
+# What a replacement template can name, and nothing else here reads.
+DEP_TEMPLATE_FIELDS = ("datasource", "versioning")
+UPDATE_TEMPLATE_FIELDS = ("newMajor", "newMinor", "newPatch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +101,11 @@ class Update:
 
     Two lines can hold the same text, and this is the only thing that tells them apart.
     """
+
+    template_fields: Mapping[str, str | int] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    """More fields that a replacement template can name, by Renovate's names."""
 
     onto: Update | None = field(default=None, compare=False, repr=False)
     """The update this one is rebased onto: it looks for the text that one writes."""

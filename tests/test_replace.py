@@ -134,6 +134,24 @@ def test_template_values_names_the_fields_renovate_names() -> None:
     assert values["currentDigest"] == "sha256:aaaa"
 
 
+def test_a_template_can_write_the_comment_that_a_custom_manager_reads() -> None:
+    """Such a comment names the datasource and the versioning, so its template does as well."""
+    update = docker_update(
+        manager="custom.regex",
+        dep_name="tool",
+        new_value="3.0",
+        replace_string="old",
+        replace_template=(
+            "# renovate: datasource={{{datasource}}}{{#if versioning}} versioning={{versioning}}"
+            "{{/if}}\n{{{depName}}}{{newMajor}}: {{{newMajor}}}.{{newMinor}}"
+            "{{#if newMinor}} minor{{/if}}"
+        ),
+        template_fields={"datasource": "docker", "newMajor": 3, "newMinor": 0},
+    )
+    written = "# renovate: datasource=docker\ntool3: 3.0"
+    assert search_and_replacement(update)[1] == written
+
+
 def test_search_and_replacement_uses_the_template_when_there_is_one() -> None:
     """An image reference is rebuilt from the template, tag and digest together."""
     search, replacement = search_and_replacement(docker_update())

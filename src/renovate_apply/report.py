@@ -12,7 +12,14 @@ from fnmatch import fnmatchcase
 
 from renovate_apply.errors import ReplaceError, ReportError
 from renovate_apply.lockfiles import can_move_in_lock, lock_file_of
-from renovate_apply.models import BRANCH_PREFIX, Group, Held, Update
+from renovate_apply.models import (
+    BRANCH_PREFIX,
+    DEP_TEMPLATE_FIELDS,
+    UPDATE_TEMPLATE_FIELDS,
+    Group,
+    Held,
+    Update,
+)
 from renovate_apply.placing import PYTHON_MANAGERS, same_python_name
 from renovate_apply.replace import search_and_replacement, sized_digest
 
@@ -427,7 +434,14 @@ def _iter_dep_updates(where: _File, dep: Mapping[str, object], dep_index: int) -
             neighbors=tuple(other for other in where.names if other != name),
             aliased_by=where.aliases.get(name, ()),
             dep_index=dep_index,
+            template_fields=_template_fields(dep, DEP_TEMPLATE_FIELDS)
+            | _template_fields(raw, UPDATE_TEMPLATE_FIELDS),
         )
+
+
+def _template_fields(holder: Mapping[str, object], names: Sequence[str]) -> dict[str, str | int]:
+    """Return those of *names* that the report gives a text or a number."""
+    return {name: value for name in names if isinstance(value := holder.get(name), str | int)}
 
 
 def _package_files(report: Mapping[str, object]) -> Mapping[str, object]:

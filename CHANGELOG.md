@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - Terraform and OpenTofu: `.terraform.lock.hcl` is relocked with the `.tf` file whose provider
   constraint changed, and `--lock-maintenance` upgrades it. Before, the commit kept the old version
   in the lock file, and `init` refused it.
+- A replacement template can name `datasource`, `versioning`, `depType`, `manager`, `packageFile`,
+  `updateType`, `newMajor`, `newMinor` and `newPatch`.
 
 ### Changed
 

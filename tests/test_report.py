@@ -477,3 +477,12 @@ def test_split_holds_a_lock_file_update_whose_lock_file_git_does_not_track() -> 
     _, held = split([npm_lock_update()], with_major=False, tracked=untracked)
     assert asked == ["package-lock.json"]
     assert held[0].reason == HELD_UNTRACKED_LOCK
+
+
+def test_read_updates_keeps_the_fields_only_a_template_names() -> None:
+    """A field of another type than text or number is left out, as if the report had none."""
+    report = report_for(docker_update())
+    dep = report["repositories"]["local"]["packageFiles"]["docker-compose"][0]["deps"][0]
+    dep |= {"datasource": "docker", "versioning": ["docker"]}
+    dep["updates"][0]["newMajor"] = 18
+    assert read_updates(report)[0].template_fields == {"datasource": "docker", "newMajor": 18}

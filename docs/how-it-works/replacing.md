@@ -29,22 +29,23 @@ ones supported:
 | `{{#unless name}}…{{/unless}}` | Keep the body when it is not.                 |
 | `{{else}}`                     | The other branch of an `if` or `unless`.      |
 
-Blocks nest. The fields a template can name are `depName`, `packageName`, `currentValue`,
-`currentDigest`, `newValue`, `newDigest`, `newName` and `newVersion`. A field that is empty counts
-as false, the way handlebars reads it.
+Blocks nest. A template can name these fields: `depName`, `packageName`, `depType`, `datasource`,
+`versioning`, `manager`, `packageFile`, `updateType`, `currentValue`, `currentDigest`, `newValue`,
+`newDigest`, `newName`, `newVersion`, `newMajor`, `newMinor` and `newPatch`. A field that is empty
+counts as false, the way handlebars reads it.
 
 A built-in manager sets its template on each dependency. A custom `regex` or `jsonata` manager sets
 its `autoReplaceStringTemplate` on the package file, and every dependency of that file uses it.
 
-Anything else stops the run, another field name included:
+Anything else fails the update, another field name included:
 
 ```console
 renovate-apply: unsupported template expression '{{#each deps}}' in ...
-renovate-apply: template names 'datasource', a field this tool does not know: ...
+renovate-apply: template names 'sourceUrl', a field this tool does not know: ...
 ```
 
 That is on purpose. A template feature rendered wrong writes a broken version string into a file,
-and the commit looks fine. Stopping is the only safe answer.
+and the commit looks fine. Refusing is the only safe answer.
 
 ## Managers that give less
 

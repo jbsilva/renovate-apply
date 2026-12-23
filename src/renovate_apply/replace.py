@@ -23,9 +23,12 @@ from collections import Counter
 lazy from collections.abc import Mapping, Sequence
 
 from renovate_apply.errors import ReplaceError
+from renovate_apply.models import DEP_TEMPLATE_FIELDS, UPDATE_TEMPLATE_FIELDS
 from renovate_apply.placing import copies, name_key, section_key, whole_copies
 lazy from renovate_apply.models import Update
 
+
+type Values = Mapping[str, str | int | None]
 
 _SHORT_DIGEST_MANAGERS = frozenset({"gomod", "npm"})
 
@@ -43,7 +46,7 @@ _TOKEN = re.compile(
 )
 
 
-def render(template: str, values: Mapping[str, str | None]) -> str:
+def render(template: str, values: Values) -> str:
     """
     Expand a replacement template against the fields of an update.
 
@@ -58,9 +61,15 @@ def render(template: str, values: Mapping[str, str | None]) -> str:
     return text
 
 
-def template_values(update: Update) -> dict[str, str | None]:
+def template_values(update: Update) -> dict[str, str | int | None]:
     """Return the fields a replacement template can name, as Renovate names them."""
+    more = (*DEP_TEMPLATE_FIELDS, *UPDATE_TEMPLATE_FIELDS)
     return {
+        **{name: update.template_fields.get(name) for name in more},
+        "manager": update.manager,
+        "packageFile": update.package_file,
+        "depType": update.dep_type,
+        "updateType": update.update_type,
         "depName": update.dep_name,
         "packageName": update.package_name or update.dep_name,
         "currentValue": update.current_value,
@@ -269,7 +278,7 @@ def _moves(current: str | None, new: str | None) -> bool:
 
 def _render(
     template: str,
-    values: Mapping[str, str | None],
+    values: Values,
     start: int,
     until: str | None,
 ) -> tuple[str, int, bool]:
@@ -316,13 +325,14 @@ def _terminates(match: re.Match[str], template: str, until: str | None) -> bool:
 def _expand(
     match: re.Match[str],
     template: str,
-    values: Mapping[str, str | None],
+    values: Values,
     position: int,
 ) -> tuple[str, int]:
     """Expand one token that is not a terminator, returning its text and where to carry on."""
     name = match.group("raw") or match.group("name")
     if name is not None:
-        return _value(values, name, template) or "", position
+        value = _value(values, name, template)
+        return "" if value is None else str(value), position
     block = match.group("block")
     if block is not None:
         return _render_block(template, values, position, block, match.group("test"))
@@ -332,7 +342,7 @@ def _expand(
 
 def _render_block(
     template: str,
-    values: Mapping[str, str | None],
+    values: Values,
     start: int,
     block: str,
     test: str,
@@ -349,7 +359,7 @@ def _render_block(
     return (body if taken else alternative), position
 
 
-def _value(values: Mapping[str, str | None], name: str, template: str) -> str | None:
+def _value(values: Values, name: str, template: str) -> str | int | None:
     """Return a field's value, refusing a field this tool does not carry."""
     if name not in values:
         msg = f"template names {name!r}, a field this tool does not know: {template!r}"
