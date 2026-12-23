@@ -26,6 +26,7 @@ Each step lives in its own module, so a change in Renovate's output breaks one p
 | `solving.py`   | Finds the updates of a group that lock, when the group as a whole does not.  |
 | `messages.py`  | Writes the commit subject and body.                                          |
 | `git.py`       | Checks the tree is clean, stages, commits.                                   |
+| `programs.py`  | Runs every other program: git, gh, Renovate and the package managers.        |
 
 ## The short version
 

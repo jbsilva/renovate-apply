@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format is based on
   Before, the new version was written beside the old digest.
 - `directory` is no longer read from the repository's `pyproject.toml`: it could send the run to
   another repository.
+- Windows: `npm`, `npx` and a `renovate` installed with npm are found. They are `.cmd` files there.
+- Output that is not UTF-8 no longer stops the run in the middle of a group.
 
 ## [0.2.0] - 2026-11-13
 

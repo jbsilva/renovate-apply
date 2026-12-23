@@ -34,6 +34,8 @@ branch. Each module owns one slice:
 - `solving.py` - which updates of a group lock together, when the group as a whole does not. It only
   decides; the package manager is the judge, and `applying.py` hands it in as a function.
 - `messages.py` - the commit subject and body; `git.py` - the clean check, the staging, the commit.
+- `programs.py` - runs every other program (git, gh, Renovate, the package managers). Nothing else
+  in the package imports `subprocess` to start one.
 - `models.py` - `Update`, `Group`, `Held`; `errors.py` - the domain exception hierarchy.
 
 The version is single-sourced: `renovate_apply.__version__` reads installed distribution metadata,

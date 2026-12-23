@@ -12,11 +12,11 @@ debug log, so it stays stable and small.
 
 import json
 import os
-import shutil
-import subprocess  # nosec B404  # only used to run renovate and gh, each with a fixed argv
 import tempfile
 from pathlib import Path
+lazy from subprocess import CompletedProcess  # nosec B404  # a type, nothing is run here
 
+from renovate_apply import programs
 from renovate_apply.errors import ScanError
 
 
@@ -38,14 +38,9 @@ def github_token() -> str:
     hooks, release tags) is rate limited and may come back empty. Taking it from ``gh auth token``
     keeps the token out of the shell history and out of this process's argv.
     """
-    if not shutil.which("gh"):
+    if not programs.installed("gh"):
         return ""
-    completed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell, gh comes from PATH
-        ["gh", "auth", "token"],  # noqa: S607 - gh is resolved from PATH on purpose
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    completed = programs.run(["gh", "auth", "token"])
     return completed.stdout.strip() if completed.returncode == 0 else ""
 
 
@@ -57,9 +52,9 @@ def renovate_command(version: str | None) -> list[str]:
     npx fetches the package and caches it. Asking for a version always goes through npx, because the
     installed one is whatever it is.
     """
-    if version is None and shutil.which("renovate"):
+    if version is None and programs.installed("renovate"):
         return ["renovate"]
-    if not shutil.which("npx"):
+    if not programs.installed("npx"):
         msg = "neither 'renovate' nor 'npx' is on PATH; install Node.js or renovate itself"
         raise ScanError(msg)
     # --prefer-online forces npx's installer to revalidate the full registry metadata too; its own
@@ -89,14 +84,7 @@ def scan(root: Path, *, version: str | None = None, token: str | None = None) ->
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "renovate-report.json"
         env[REPORT_ENV_PATH] = str(report)
-        completed = subprocess.run(  # noqa: S603  # nosec B603  # argv built above, not a shell string
-            argv,
-            cwd=root,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        completed = programs.run(argv, cwd=root, env=env)
         if completed.returncode != 0:
             msg = f"renovate exited {completed.returncode}\n{_tail(completed)}"
             raise ScanError(msg)
@@ -110,7 +98,7 @@ def _load(report: Path) -> dict[str, object]:
     """Read the report, failing with the file's own words when it is not JSON."""
     try:
         loaded = json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         msg = f"cannot read the report renovate wrote: {error}"
         raise ScanError(msg) from error
     if not isinstance(loaded, dict):
@@ -119,7 +107,7 @@ def _load(report: Path) -> dict[str, object]:
     return loaded
 
 
-def _tail(completed: subprocess.CompletedProcess[str], lines: int = 15) -> str:
+def _tail(completed: CompletedProcess[str], lines: int = 15) -> str:
     """Return the last lines of a failed run, which is where Renovate says what went wrong."""
     # Renovate logs its fatal error to stdout, so stdout goes last where the tail keeps it.
     output = f"{completed.stderr}\n{completed.stdout}".strip()

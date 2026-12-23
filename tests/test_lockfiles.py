@@ -1,12 +1,12 @@
 """Refreshing the lock file that sits beside an edited manifest."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 from helpers import npm_lock_update, provider_update
 
+from renovate_apply import programs
 from renovate_apply.errors import LockError, NoSolutionError
 from renovate_apply.lockfiles import (
     NPM,
@@ -31,7 +31,7 @@ def relocked(argv: list[str], cwd: object) -> subprocess.CompletedProcess[str]:
 
 
 def uv_run(recorder: list[Path]) -> object:
-    """Return a stand-in for subprocess.run that records where uv was asked to run."""
+    """Return a stand-in for programs.run that records where uv was asked to run."""
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         cwd = kwargs.get("cwd")
@@ -50,8 +50,8 @@ def test_refresh_relocks_a_manifest_that_has_a_lock_file(
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     calls: list[Path] = []
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
-    monkeypatch.setattr(subprocess, "run", uv_run(calls))
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", uv_run(calls))
 
     assert refresh(tmp_path, ["pyproject.toml"]) == ("uv.lock",)
     assert calls == [tmp_path]
@@ -66,8 +66,8 @@ def test_refresh_finds_the_lock_file_of_a_nested_manifest(
     (tmp_path / "app" / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     (tmp_path / "app" / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     calls: list[Path] = []
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
-    monkeypatch.setattr(subprocess, "run", uv_run(calls))
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", uv_run(calls))
 
     assert refresh(tmp_path, ["app/pyproject.toml"]) == ("app/uv.lock",)
     assert calls == [tmp_path / "app"]
@@ -80,8 +80,8 @@ def test_refresh_does_nothing_without_a_lock_file(
     """A project that does not lock has nothing to refresh, and uv is never run."""
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     calls: list[Path] = []
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
-    monkeypatch.setattr(subprocess, "run", uv_run(calls))
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", uv_run(calls))
 
     assert refresh(tmp_path, ["pyproject.toml"]) == ()
     assert calls == []
@@ -99,7 +99,7 @@ def test_refresh_says_what_to_do_when_uv_is_missing(
     """Committing a manifest whose lock file was left behind would break `uv sync --locked`."""
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(programs, "installed", lambda _name: False)
 
     with pytest.raises(LockError, match="--no-lock"):
         refresh(tmp_path, ["pyproject.toml"])
@@ -112,9 +112,9 @@ def test_refresh_reports_what_uv_said_when_it_fails(
     """An unresolvable bump stops the run with uv's own explanation."""
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
-        subprocess,
+        programs,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", "No solution found"),
     )
@@ -130,9 +130,9 @@ def test_refresh_tells_a_broken_uv_from_an_unsolvable_manifest(
     """A network failure says nothing about the update, so it is a plain failure, not a hold."""
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
-        subprocess,
+        programs,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 2, "", "Failed to fetch"),
     )
@@ -160,8 +160,8 @@ def test_refresh_puts_back_a_lock_file_it_already_refreshed(
         (cwd / "uv.lock").write_text("version = 1  # relocked\n", encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     with pytest.raises(NoSolutionError):
         refresh(tmp_path, ["first/pyproject.toml", "second/pyproject.toml"])
@@ -186,8 +186,8 @@ def test_refresh_relocks_a_package_json_with_npm(
         commands.append(argv)
         return relocked(argv, kwargs.get("cwd"))
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     assert refresh(tmp_path, ["package.json"]) == ("package-lock.json",)
     # The second run is the one that refuses a peer conflict.
@@ -200,7 +200,7 @@ def test_refresh_leaves_out_a_lock_file_that_did_not_change(
 ) -> None:
     """A lock file that already matched its manifest has nothing to add to a commit."""
     with_npm_project(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, "", "")
     )
@@ -243,8 +243,8 @@ def test_refresh_relocks_uv_and_npm_projects_of_one_group(
         calls.append((argv[0], cwd))
         return relocked(argv, cwd)
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     files = refresh(tmp_path, ["pyproject.toml", "web/package.json"])
     assert files == ("uv.lock", "web/package-lock.json")
@@ -264,7 +264,7 @@ def test_refresh_says_what_to_do_when_npm_is_missing(
 ) -> None:
     """The message names npm, not uv, and the way around it."""
     with_npm_project(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(programs, "installed", lambda _name: False)
 
     with pytest.raises(LockError, match=r"npm is not on PATH.*--no-lock"):
         refresh(tmp_path, ["package.json"])
@@ -276,9 +276,9 @@ def test_refresh_holds_a_package_json_npm_cannot_resolve(
 ) -> None:
     """A peer dependency conflict is npm's "no solution", so the group is held, not failed."""
     with_npm_project(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
-        subprocess,
+        programs,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(
             argv, 1, "", "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve"
@@ -295,9 +295,9 @@ def test_refresh_fails_an_npm_run_that_only_warned_about_eresolve(
 ) -> None:
     """A warning about a peer override is not the reason the run failed, so nothing is held."""
     with_npm_project(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
-        subprocess,
+        programs,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(
             argv, 1, "", "npm warn ERESOLVE overriding peer dependency\nnpm error code E503"
@@ -323,8 +323,8 @@ def test_refresh_moves_a_lock_file_update_and_keeps_the_manifest(
             (tmp_path / "package.json").write_text('{"osls": "^4.5.0"}\n', encoding="utf-8")
         return relocked(argv, kwargs.get("cwd"))
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     assert refresh(tmp_path, ["package.json"], [npm_lock_update()]) == ("package-lock.json",)
     assert seen == [([*NPM.argv, "osls@4.5.0"], "{}\n"), (list(NPM.argv), "{}\n")]
@@ -342,8 +342,8 @@ def test_refresh_puts_the_manifest_back_when_a_lock_file_update_fails(
         (tmp_path / "package.json").write_text('{"osls": "^4.5.0"}\n', encoding="utf-8")
         return subprocess.CompletedProcess(argv, 1, "", "npm error code ETARGET")
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     with pytest.raises(LockError, match="ETARGET"):
         refresh(tmp_path, ["package.json"], [npm_lock_update()])
@@ -363,8 +363,8 @@ def test_refresh_pins_a_uv_lock_file_update_in_one_run(
         seen.append(argv)
         return relocked(argv, kwargs.get("cwd"))
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
     update = npm_lock_update(
         manager="pep621",
         package_file="pyproject.toml",
@@ -400,8 +400,8 @@ def test_maintain_upgrades_each_lock_file_and_keeps_the_manifests(
             (tmp_path / "package.json").write_text('{"saved": true}\n', encoding="utf-8")
         return relocked(argv, kwargs.get("cwd"))
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
     found = [("pep621", "pyproject.toml"), ("npm", "package.json")]
 
     assert maintain(tmp_path, found) == ("uv.lock", "package-lock.json")
@@ -437,8 +437,8 @@ def test_maintain_puts_every_lock_file_back_when_one_fails(
             return subprocess.CompletedProcess(argv, 1, "", "npm error code E404")
         return relocked(argv, kwargs.get("cwd"))
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
 
     with pytest.raises(LockError, match="npm update failed"):
         maintain(tmp_path, [("pep621", "pyproject.toml"), ("npm", "package.json")])
@@ -469,7 +469,7 @@ def with_terraform_project(root: Path, registry: str = "registry.opentofu.org") 
 
 
 class InitRecorder:
-    """A stand-in for subprocess.run that keeps what init saw, then locks anew."""
+    """A stand-in for programs.run that keeps what init saw, then locks anew."""
 
     def __init__(self) -> None:
         """Start with nothing seen."""
@@ -502,8 +502,8 @@ def test_refresh_relocks_only_the_provider_the_group_moves(
     """
     with_terraform_project(tmp_path)
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
 
     changed = refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
 
@@ -522,8 +522,8 @@ def test_refresh_keeps_the_downloads_of_init_out_of_the_repository(
     """Init installs providers and modules; TF_DATA_DIR sends them to a scratch directory."""
     with_terraform_project(tmp_path)
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
 
     refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
 
@@ -539,8 +539,8 @@ def test_refresh_runs_terraform_for_a_terraform_lock_file(
     """The lock file's registry tells the two tools apart: they read the same .tf files."""
     with_terraform_project(tmp_path, registry="registry.terraform.io")
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
 
     refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
 
@@ -555,8 +555,8 @@ def test_refresh_reads_a_provider_with_no_namespace_as_hashicorp(
     """A provider with no source attribute comes from the hashicorp namespace."""
     with_terraform_project(tmp_path)
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
     update = provider_update(dep_name="random", package_name=None)
 
     refresh(tmp_path, ["infra/versions.tf"], moved=[update])
@@ -573,8 +573,8 @@ def test_refresh_keeps_every_provider_for_a_module_update(
     lock = with_terraform_project(tmp_path)
     before = lock.read_text(encoding="utf-8")
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
     update = provider_update(
         dep_name="vpc", package_name="terraform-aws-modules/vpc/aws", dep_type="module"
     )
@@ -591,8 +591,8 @@ def test_refresh_relocks_beside_a_tofu_file(
     """OpenTofu also reads .tofu files, and Renovate's terraform manager finds them."""
     with_terraform_project(tmp_path)
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
     update = provider_update(package_file="infra/versions.tofu")
 
     assert refresh(tmp_path, ["infra/versions.tofu"], moved=[update]) == (
@@ -608,9 +608,9 @@ def test_refresh_puts_the_forgotten_provider_back_when_init_fails(
     """A constraint that no release meets holds the group back, with the lock file as it was."""
     lock = with_terraform_project(tmp_path)
     before = lock.read_text(encoding="utf-8")
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
-        subprocess,
+        programs,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(
             argv,
@@ -632,7 +632,7 @@ def test_refresh_says_what_to_do_when_tofu_is_missing(
 ) -> None:
     """The message names the program the lock file needs, not Terraform when it is OpenTofu's."""
     with_terraform_project(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(programs, "installed", lambda _name: False)
 
     with pytest.raises(LockError, match="tofu is not on PATH"):
         refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
@@ -651,8 +651,8 @@ def test_maintain_upgrades_every_provider_and_keeps_the_configuration(
     """Maintenance is init -upgrade: every provider moves to the newest its constraint allows."""
     lock = with_terraform_project(tmp_path)
     init = InitRecorder()
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", init)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", init)
     found = [("terraform", "infra/versions.tf"), ("terraform", "infra/main.tf")]
 
     assert maintenance_targets(tmp_path, found) == ("infra/.terraform.lock.hcl",)
@@ -684,7 +684,7 @@ def test_refresh_tells_a_version_that_cannot_be_used_from_a_run_that_failed(
     (tmp_path / manifest).write_text("{}\n", encoding="utf-8")
     lock_file = "package-lock.json" if "npm" in said else "uv.lock"
     (tmp_path / lock_file).write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", said)
     )
@@ -771,8 +771,8 @@ def test_refresh_relocks_a_terraform_root_whose_module_moved_a_provider(
         assert "cloudflare" not in lock.read_text(encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", run)
     update = provider_update(package_file="modules/b/versions.tf")
     known = ["live/.terraform.lock.hcl"]
     assert refresh(tmp_path, [update.package_file], moved=[update], known=known) == tuple(known)
@@ -786,7 +786,7 @@ def test_refresh_reads_a_reason_that_terraform_wrapped(
     """A stale lock file is no failure of the tool: another update can put it right."""
     (tmp_path / ".terraform.lock.hcl").write_text("", encoding="utf-8")
     said = "locked provider 4.0.4 does not match\nconfigured version constraint 4.0.5"
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", said)
     )
@@ -813,8 +813,8 @@ def test_refresh_relocks_a_workspace_once_at_its_root(
     """The root and its member share one lock file, so one run in the root covers both."""
     (tmp_path / "uv.lock").write_text('source = { virtual = "packages/m" }\n', encoding="utf-8")
     calls: list[Path] = []
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
-    monkeypatch.setattr(subprocess, "run", uv_run(calls))
+    monkeypatch.setattr(programs, "installed", lambda _name: True)
+    monkeypatch.setattr(programs, "run", uv_run(calls))
 
     files = refresh(tmp_path, ["packages/m/pyproject.toml", "pyproject.toml"], known=["uv.lock"])
     assert files == ("uv.lock",)

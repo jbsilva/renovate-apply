@@ -28,8 +28,6 @@ import json
 import os
 import posixpath
 import re
-import shutil
-import subprocess  # nosec B404  # only used to run a package manager, with an argv from _LOCKERS
 import tempfile
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -37,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 lazy from collections.abc import Callable, Iterable, Sequence
 
+from renovate_apply import programs
 from renovate_apply.errors import LockError, NoSolutionError
 lazy from renovate_apply.models import Update
 
@@ -527,7 +526,7 @@ def _relock(
 
 def _require_program(locker: Locker, directory: str) -> None:
     """Raise when the package manager is not installed."""
-    if not shutil.which(locker.program):
+    if not programs.installed(locker.program):
         msg = (
             f"{locker.lock_file} sits beside {_joined(directory, locker.manifest)}, but "
             f"{locker.program} is not on PATH. Install {locker.program}, or pass --no-lock and "
@@ -548,14 +547,7 @@ def _run(
     command = [*(argv or locker.argv), *specs]
     with tempfile.TemporaryDirectory() as scratch:
         env = {**os.environ, locker.data_dir_env: scratch} if locker.data_dir_env else None
-        completed = subprocess.run(  # noqa: S603  # nosec B603 B607  # argv from _LOCKERS, no shell
-            command,
-            cwd=root / directory,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        completed = programs.run(command, cwd=root / directory, env=env)
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
         msg = f"{' '.join(command[:2])} failed in {directory or '.'}:\n{detail}"

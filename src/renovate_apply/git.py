@@ -7,39 +7,29 @@ file is a reason to stop, not a reason to pass ``--no-verify``.
 """
 
 import os
-import shutil
-import subprocess  # nosec B404  # only used to run git, with an argv this package builds
 lazy from collections.abc import Container, Sequence
 lazy from pathlib import Path
+lazy from subprocess import CompletedProcess  # nosec B404  # a type, nothing is run here
 
+from renovate_apply import programs
 from renovate_apply.errors import GitError, WorkingCopyError
 
 
 _NO_MAGIC = "GIT_LITERAL_PATHSPECS"
 
 
-def run(
-    root: Path,
-    *args: str,
-    capture: bool = True,
-    magic: bool = False,
-) -> subprocess.CompletedProcess[str]:
+def run(root: Path, *args: str, magic: bool = False) -> CompletedProcess[str]:
     """
     Run one git command in *root* and hand back the finished process, failure and all.
 
     With *magic*, git reads the ":(literal)" of ``_literal`` even when the caller's environment
     turns pathspec magic off.
     """
-    if not shutil.which("git"):
+    if not programs.installed("git"):
         msg = "git is not on PATH"
         raise GitError(msg)
-    return subprocess.run(  # noqa: S603  # nosec B603 B607  # fixed argv, no shell, git from PATH
-        ["git", "-C", str(root), *args],  # noqa: S607 - git is resolved from PATH on purpose
-        capture_output=capture,
-        text=True,
-        check=False,
-        env={k: v for k, v in os.environ.items() if k != _NO_MAGIC} if magic else None,
-    )
+    env = {k: v for k, v in os.environ.items() if k != _NO_MAGIC} if magic else None
+    return programs.run(["git", "-C", str(root), *args], env=env)
 
 
 def require_repository(root: Path) -> None:
