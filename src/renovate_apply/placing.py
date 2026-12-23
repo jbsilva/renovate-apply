@@ -64,6 +64,10 @@ type _Span = tuple[int, int]
 
 def copies(text: str, update: Update, search: str, start: int) -> list[int]:
     """Return every place from *start* where *search* is a whole version of this dependency."""
+    if text.strip() == search:
+        # .python-version: the file is the version, and no name comes before it.
+        at = text.find(search, start)
+        return [at] if at >= 0 else []
     found: list[int] = []
     for low, high in _sections(text, update):
         begin = max(start, low)

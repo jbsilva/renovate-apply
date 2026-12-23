@@ -337,3 +337,21 @@ def test_fewer_copies_than_the_group_edits_stops_the_edit() -> None:
     update = _update("httpx", ("==0.27.0", "==0.28.0"), ())
     with pytest.raises(ReplaceError, match="edits 2 of them"):
         apply_all(text, [update, update])
+
+
+@pytest.mark.parametrize("text", ["3.14\n", "3.14", "3.14\r\n"])
+def test_a_file_that_holds_only_the_version_needs_no_name(text: str) -> None:
+    """A .python-version names nothing, and the one version in it is the dependency's."""
+    update = _update(
+        "python", ("3.14", "3.15"), (), manager="pyenv", package_file=".python-version"
+    )
+    assert apply_to_text(text, update) == text.replace("3.14", "3.15")
+
+
+def test_a_version_file_with_more_than_the_version_is_left_alone() -> None:
+    """With two versions and no name, which one is meant is a guess."""
+    update = _update(
+        "python", ("3.14", "3.15"), (), manager="pyenv", package_file=".python-version"
+    )
+    with pytest.raises(ReplaceError, match="is not in"):
+        apply_to_text("3.14\n3.13\n", update)

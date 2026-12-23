@@ -104,8 +104,11 @@ Cargo, it is a table such as `[dev-dependencies]`, `[dependencies.serde]` or
 whatever order the report lists the parts in. In a `[dependencies.serde]` table, the names in its
 `features` belong to serde.
 
-If the name of the dependency is not in the file, the run stops for that group. Some managers name a
-dependency in a way the file never spells out:
+A file that holds only the version, such as `.python-version` or `.nvmrc`, needs no name: there is
+one version in it, and it is this dependency's.
+
+If the name of the dependency is not in any other file, the run stops for that group. Some managers
+name a dependency in a way the file never spells out:
 
 - Maven: `org.slf4j:slf4j-api` is a `groupId` and an `artifactId` in two elements.
 - Gradle: the `kotlin("jvm")` plugin is `org.jetbrains.kotlin.jvm`, and a version catalog entry that

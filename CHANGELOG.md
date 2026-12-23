@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format is based on
   constraint changed, and `--lock-maintenance` upgrades it. Before, the commit kept the old version
   in the lock file, and `init` refused it.
 
+### Fixed
+
+- A file that holds only a version, such as `.python-version` or `.nvmrc`, is updated. Before, the
+  edit stopped because no name comes before the version.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added
