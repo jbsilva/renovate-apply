@@ -111,7 +111,7 @@ def _terraform_modules(root: Path, lock_file: str) -> set[str]:
     waiting = [str(PurePosixPath(lock_file).parent)]
     while waiting:
         directory = waiting.pop()
-        for file in TERRAFORM.files_in(root, directory):
+        for file in OPENTOFU.files_in(root, directory):
             text = (root / file).read_text(encoding="utf-8", errors="replace")
             called = _paths_from(file, (one["path"] for one in _MODULE_PATH.finditer(text))) - found
             found |= called
@@ -172,14 +172,14 @@ def _forget_providers(text: str, names: Sequence[str]) -> str:
     )
 
 
-def _terraform(program: str, lock_marker: str = "") -> Locker:
+def _terraform(program: str, *patterns: str, lock_marker: str = "") -> Locker:
     """Return the locker of Terraform or OpenTofu, which share their manifests and lock file."""
     # -backend=false reads no state, and the scratch TF_DATA_DIR keeps the downloads out of the
     # repository.
     init = (program, "init", "-backend=false", "-input=false", "-no-color")
     return Locker(
         manifest="*.tf",
-        patterns=("*.tf", "*.tofu"),
+        patterns=patterns,
         lock_file=".terraform.lock.hcl",
         argv=init,
         no_solution=("no available releases match", "does not match configured version constraint"),
@@ -192,8 +192,8 @@ def _terraform(program: str, lock_marker: str = "") -> Locker:
     )
 
 
-OPENTOFU = _terraform("tofu", 'provider "registry.opentofu.org/')
-TERRAFORM = _terraform("terraform")
+OPENTOFU = _terraform("tofu", "*.tf", "*.tofu", lock_marker='provider "registry.opentofu.org/')
+TERRAFORM = _terraform("terraform", "*.tf")
 # OpenTofu first: it is the one with a marker, and Terraform takes any other lock file.
 _LOCKERS = (UV, NPM, OPENTOFU, TERRAFORM)
 

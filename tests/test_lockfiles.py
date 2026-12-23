@@ -8,7 +8,7 @@ from helpers import npm_lock_update, provider_update
 
 from renovate_apply import programs
 from renovate_apply.errors import LockError, NoSolutionError
-from renovate_apply.lockers import NPM, OPENTOFU, TERRAFORM, UV
+from renovate_apply.lockers import NPM, OPENTOFU, TERRAFORM, UV, owner_of
 from renovate_apply.lockfiles import (
     can_move_in_lock,
     decided_by,
@@ -888,3 +888,11 @@ def test_only_files_in_the_repository_are_read(tmp_path: Path) -> None:
     (root / "main.tf").symlink_to(tmp_path / "outside.tf")
     (root / "own.tf").write_text("", encoding="utf-8")
     assert TERRAFORM.files_in(root, "") == ["own.tf"]
+
+
+def test_a_tofu_file_is_locked_with_opentofu_whatever_the_lock_file_says(tmp_path: Path) -> None:
+    """Terraform does not read it, and a lock file with no provider names no registry."""
+    lock = tmp_path / ".terraform.lock.hcl"
+    lock.write_text("", encoding="utf-8")
+    assert owner_of(lock, "main.tofu") is OPENTOFU
+    assert owner_of(lock, "main.tf") is TERRAFORM
