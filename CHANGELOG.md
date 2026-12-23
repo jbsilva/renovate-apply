@@ -64,6 +64,8 @@ All notable changes to this project are documented here. The format is based on
 - TOML table headers with spaces or single quotes, such as `[dev-dependencies.'serde']`, are
   recognized. Before, the version could be written in another table.
 - The second of two equal versions after one name was skipped without a word.
+- A line that a regex manager found too could be matched with another line of the same dependency,
+  if a third dependency was at the same version.
 
 ## [0.2.0] - 2026-11-13
 

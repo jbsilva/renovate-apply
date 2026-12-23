@@ -11,6 +11,7 @@ lazy from pathlib import Path
 
 from renovate_apply.errors import ReplaceError
 from renovate_apply.paths import leads_outside
+from renovate_apply.placing import name_key
 from renovate_apply.replace import apply_all, same_edit
 lazy from renovate_apply.models import Group, Update
 
@@ -107,13 +108,19 @@ def _uses(updates: Sequence[Update]) -> list[int]:
 
 
 def _text_of(update: Update) -> tuple[object, ...]:
-    """Return what one manager found on a line, which equal lines share."""
+    """
+    Return what one manager found on a line, which equal lines share.
+
+    A bare version belongs to a name, so the same version of another dependency is another text.
+    """
+    bare = update.replace_string is None
     return (
         update.manager,
         update.package_file,
         update.replace_string,
         update.current_value,
         update.current_digest,
+        (name_key(update.dep_name, update.manager), update.dep_type) if bare else None,
     )
 
 

@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from helpers import WORKFLOW, docker_update, wrangler_updates
+from helpers import WORKFLOW, docker_update, hook_update, wrangler_updates
 
 from renovate_apply.errors import ReplaceError
 from renovate_apply.files import apply_group, repeats_of, restore, snapshot
@@ -210,3 +210,25 @@ def test_restore_puts_back_what_snapshot_read(tmp_path: Path) -> None:
 
     restore(tmp_path, originals)
     assert path.read_bytes() == b"[project]\r\ndependencies = []\r\n"
+
+
+def test_a_repeat_of_a_bare_version_is_counted_by_dependency(tmp_path: Path) -> None:
+    """Another hook at the same version, above it, is not a use of this one."""
+    hook = "  - repo: https://github.com/org/{}\n    rev: v1.0.0\n"
+    text = "repos:\n" + hook.format("foo") + hook.format("bar") + "# again\n" + hook.format("bar")
+    (tmp_path / ".pre-commit-config.yaml").write_text(text, encoding="utf-8")
+    foo = hook_update(dep_name="org/foo", current_value="v1.0.0", new_value="v1.1.0", dep_index=0)
+    bars = [replace(foo, dep_name="org/bar", dep_index=index) for index in (1, 2)]
+    found = "repo: https://github.com/org/bar\n    rev: v1.0.0"
+    regex = [
+        replace(
+            foo,
+            manager="custom.regex",
+            dep_name="bar",
+            dep_index=index,
+            replace_string=found,
+            replace_template="repo: https://github.com/org/bar\n    rev: v1.1.0",
+        )
+        for index in (0, 1)
+    ]
+    assert repeats_of(tmp_path, [foo, *bars, *regex]) == [None, None, None, *bars]
