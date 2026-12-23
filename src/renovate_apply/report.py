@@ -237,10 +237,14 @@ def _next_link(update: Update, chain: Sequence[_Link]) -> _Link | None:
     if rank < max(_STEP_RANK.get(onto.update_type, 0), 1) or update.target == onto.target:
         return None
     try:
-        return _Link(_rebase(update, last), last)
+        rebased = _rebase(update, last)
     except ReplaceError:
         # The update before it cannot be rendered. Its own group fails, and says why.
         return None
+    if rebased.current_digest != update.current_digest and not update.new_digest:
+        # The step before it brings a digest, and the report has none for this version.
+        return None
+    return _Link(rebased, last)
 
 
 def _rebase(update: Update, link: _Link) -> Update:

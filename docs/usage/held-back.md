@@ -205,7 +205,8 @@ Held back:
 ```
 
 A step also follows a pin or a new digest of the line on another branch, because Renovate rebases it
-in the same way after that merge.
+in the same way after that merge. If the report has no digest for the version of that step, the step
+is held: the line would pair the new version with the digest of the old one.
 
 Any other pair of updates to one line on two branches has no order to follow. For example, the major
 comes before the minor in the report, or the second update is a new digest of the current version.

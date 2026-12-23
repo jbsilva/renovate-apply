@@ -411,6 +411,33 @@ def test_a_rebased_npm_major_does_not_look_for_the_hash_of_the_minor() -> None:
     assert text == '{"dependencies": {"react": "19.3.1"}}'
 
 
+@pytest.mark.parametrize("template", [None, docker_update().replace_template])
+def test_a_version_without_a_digest_does_not_follow_a_digest_pin(template: str | None) -> None:
+    """It would keep the digest of the old version, or drop the pin that was just made."""
+    pin = docker_update(
+        update_type="pinDigest",
+        branch_name="renovate/pin",
+        current_value="3.12",
+        new_value="3.12",
+        current_digest=None,
+        replace_string="ghcr.io/atuinsh/atuin:3.12",
+    )
+    minor = replace(
+        pin,
+        update_type="minor",
+        branch_name="renovate/minor",
+        new_value="3.13",
+        new_digest=None,
+        replace_template=template,
+    )
+    assert chain_branches([pin, minor]) == ([pin], [(minor, pin)], [])
+
+    with_digest = replace(minor, new_digest="sha256:dddd", replace_template=pin.replace_template)
+    kept, held, _ = chain_branches([pin, with_digest])
+    assert held == []
+    assert kept[1].current_digest == pin.new_digest
+
+
 def test_chain_branches_rebases_a_minor_onto_the_patch_before_it() -> None:
     """With separateMinorPatch, merging the patch rebases the minor, the same as for a major."""
     patch = docker_update(update_type="patch", branch_name="renovate/patch", new_value="v18.13.4")
