@@ -6,7 +6,14 @@ import pytest
 from helpers import git
 
 from renovate_apply.errors import GitError, WorkingCopyError
-from renovate_apply.git import commit, is_tracked, require_clean, require_repository, stage
+from renovate_apply.git import (
+    commit,
+    is_tracked,
+    require_clean,
+    require_repository,
+    stage,
+    tracked_named,
+)
 
 
 def test_require_repository_accepts_a_working_copy(repo: Path) -> None:
@@ -161,3 +168,9 @@ def test_stage_reads_literal_paths_when_the_environment_turns_magic_off(
     (repo / "stack" / "compose.yaml").write_text("image: x\n", encoding="utf-8")
     assert is_tracked(repo, "stack/compose.yaml")
     stage(repo, ["stack/compose.yaml"])
+
+
+def test_tracked_named_says_when_git_cannot_list_the_files(tmp_path: Path, git_env: None) -> None:
+    """Read as no lock file at all, a failure would commit every manifest without its lock file."""
+    with pytest.raises(GitError, match="git ls-files failed"):
+        tracked_named(tmp_path, {"uv.lock"})

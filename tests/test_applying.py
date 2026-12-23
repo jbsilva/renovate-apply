@@ -37,7 +37,7 @@ def test_the_memo_of_fruitless_tries_keeps_its_updates_alive() -> None:
     """It knows an update by its id, which Python gives to a new object once the old one is gone."""
     outcome = Outcome()
     tried = group([_step("alpha", 2, "alpha", "minor")])[0]
-    outcome.remember(tried, {"uv.lock": "1"})
-    assert outcome.left_on(tried) == {"uv.lock": "1"}
+    outcome.remember(tried, {"uv.lock": b"1"})
+    assert outcome.left_on(tried) == {"uv.lock": b"1"}
     assert [kept for kept, _ in outcome.fruitless.values()] == [tried]
     assert outcome.left_on(group([_step("bravo", 2, "bravo", "minor")])[0]) is None

@@ -125,10 +125,13 @@ A lock file that git does not track is left alone. For example, a library can li
 `package-lock.json` in `.gitignore`. Renovate still reads that file from disk, but the commit does
 not carry it. A lock file update for it is held back.
 
-The tool looks for the lock file only beside the manifest. In an npm or uv workspace, the members
-share one lock file at the workspace root. An edit to a member then leaves that lock file as it was.
-If your CI installs with `npm ci` or `uv sync --locked`, refresh the root lock file yourself before
-you push.
+A manifest can also decide a lock file somewhere else, and an edit refreshes that one too:
+
+- The lock file at the root of an npm or uv workspace, for each member.
+- The lock file of a project that depends on the edited one by its path.
+- The lock file of a Terraform or OpenTofu configuration that calls the edited module by its path.
+
+A lock file update of a workspace member is held back.
 
 ### Lock file updates
 

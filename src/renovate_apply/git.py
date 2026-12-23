@@ -9,7 +9,7 @@ file is a reason to stop, not a reason to pass ``--no-verify``.
 import os
 import shutil
 import subprocess  # nosec B404  # only used to run git, with an argv this package builds
-lazy from collections.abc import Sequence
+lazy from collections.abc import Container, Sequence
 lazy from pathlib import Path
 
 from renovate_apply.errors import GitError, WorkingCopyError
@@ -88,6 +88,15 @@ def is_tracked(root: Path, path: str) -> bool:
     """Say whether git tracks *path*, so a commit may carry a change to it."""
     listed = run(root, "ls-files", "--error-unmatch", "--", _literal(path), magic=True)
     return listed.returncode == 0
+
+
+def tracked_named(root: Path, names: Container[str]) -> tuple[str, ...]:
+    """Return every tracked file with one of *names*, whatever directory it is in."""
+    listed = run(root, "ls-files", "-z")
+    if listed.returncode != 0:
+        msg = f"git ls-files failed: {listed.stderr.strip()}"
+        raise GitError(msg)
+    return tuple(path for path in listed.stdout.split("\0") if path.rpartition("/")[2] in names)
 
 
 def stage(root: Path, package_files: Sequence[str]) -> None:

@@ -14,6 +14,7 @@ from renovate_apply.lockfiles import (
     TERRAFORM,
     UV,
     can_move_in_lock,
+    decided_by,
     maintain,
     maintenance_targets,
     refresh,
@@ -692,7 +693,169 @@ def test_refresh_tells_a_version_that_cannot_be_used_from_a_run_that_failed(
     assert isinstance(raised.value, NoSolutionError) is unsolved
 
 
-def test_refreshed_with_finds_the_lock_file_that_a_python_version_decides(tmp_path: Path) -> None:
-    """Uv reads .python-version when it locks."""
-    (tmp_path / "uv.lock").write_text("", encoding="utf-8")
-    assert refreshed_with(tmp_path, [".python-version"]) == ("uv.lock",)
+@pytest.mark.parametrize(
+    ("package_file", "lock_text", "found"),
+    [
+        ("packages/m/pyproject.toml", 'source = { editable = "packages/m" }', ("uv.lock",)),
+        ("packages/m/pyproject.toml", 'source = { directory = "packages/mine" }', ()),
+        ("docs/pyproject.toml", 'provides-extras = ["docs"]', ()),
+        (".python-version", "", ("uv.lock",)),
+        ("packages/m/.python-version", 'source = { editable = "packages/m" }', ()),
+    ],
+    ids=["member", "another member", "an extra of that name", "python", "python of a member"],
+)
+def test_refreshed_with_finds_the_lock_file_that_a_file_decides(
+    tmp_path: Path,
+    package_file: str,
+    lock_text: str,
+    found: tuple[str, ...],
+) -> None:
+    """A workspace member is locked at the root, and uv reads .python-version when it locks."""
+    (tmp_path / "uv.lock").write_text(lock_text, encoding="utf-8")
+    assert refreshed_with(tmp_path, [package_file], known=["uv.lock"]) == found
+
+
+def test_refreshed_with_finds_the_projects_that_depend_on_one_by_path(tmp_path: Path) -> None:
+    """The library has a lock file of its own, and the application's holds its dependencies too."""
+    for name in ("app", "lib"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "uv.lock").write_text(
+            'source = { directory = "../lib" }\n', encoding="utf-8"
+        )
+    known = ["app/uv.lock", "lib/uv.lock"]
+    assert refreshed_with(tmp_path, ["lib/pyproject.toml"], known=known) == (
+        "lib/uv.lock",
+        "app/uv.lock",
+    )
+    assert refreshed_with(tmp_path, ["app/pyproject.toml"], known=known) == ("app/uv.lock",)
+
+
+@pytest.mark.parametrize(
+    ("lock_text", "found"),
+    [
+        ('{"packages": {"": {}, "web/ui": {}, "node_modules/ui": {}}}', ("package-lock.json",)),
+        ('{"packages": {"": {}, "node_modules/x/web/ui": {}}}', ()),
+        ('{"dependencies": {"web/ui": {}}}', ()),
+        ("[]", ()),
+        ("not json", ()),
+    ],
+)
+def test_refreshed_with_reads_the_members_of_an_npm_workspace(
+    tmp_path: Path, lock_text: str, found: tuple[str, ...]
+) -> None:
+    """Only the packages map names a member by its directory."""
+    (tmp_path / "package-lock.json").write_text(lock_text, encoding="utf-8")
+    known = ["package-lock.json"]
+    assert refreshed_with(tmp_path, ["web/ui/package.json"], known=known) == found
+
+
+def test_refresh_relocks_a_terraform_root_whose_module_moved_a_provider(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The module is called through another one, and the root's lock forgets the old provider."""
+    for directory, called in (("live", "../modules/a"), ("modules/a", "../b")):
+        (tmp_path / directory).mkdir(parents=True)
+        (tmp_path / directory / "main.tf").write_text(
+            f'module "m" {{\n  source = "{called}"\n}}\n', encoding="utf-8"
+        )
+    lock = tmp_path / "live" / ".terraform.lock.hcl"
+    lock.write_text(
+        'provider "registry.terraform.io/cloudflare/cloudflare" {\n  version = "5.25.0"\n}\n',
+        encoding="utf-8",
+    )
+    ran: list[object] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        ran.append(kwargs.get("cwd"))
+        assert "cloudflare" not in lock.read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", run)
+    update = provider_update(package_file="modules/b/versions.tf")
+    known = ["live/.terraform.lock.hcl"]
+    assert refresh(tmp_path, [update.package_file], moved=[update], known=known) == tuple(known)
+    assert ran == [tmp_path / "live"]
+
+
+def test_refresh_reads_a_reason_that_terraform_wrapped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale lock file is no failure of the tool: another update can put it right."""
+    (tmp_path / ".terraform.lock.hcl").write_text("", encoding="utf-8")
+    said = "locked provider 4.0.4 does not match\nconfigured version constraint 4.0.5"
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", said)
+    )
+    with pytest.raises(NoSolutionError):
+        refresh(tmp_path, ["versions.tf"])
+
+
+def test_decided_by_names_what_a_lock_file_depends_on(tmp_path: Path) -> None:
+    """A change to any of them is a reason to try an update again."""
+    for name in ("pyproject.toml", ".python-version", "uv.lock"):
+        (tmp_path / name).write_text('source = { editable = "m" }\n', encoding="utf-8")
+    assert decided_by(tmp_path, ["m/pyproject.toml"], known=["uv.lock"]) == [
+        "m/pyproject.toml",
+        "uv.lock",
+        "pyproject.toml",
+        ".python-version",
+    ]
+
+
+def test_refresh_relocks_a_workspace_once_at_its_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The root and its member share one lock file, so one run in the root covers both."""
+    (tmp_path / "uv.lock").write_text('source = { virtual = "packages/m" }\n', encoding="utf-8")
+    calls: list[Path] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr(subprocess, "run", uv_run(calls))
+
+    files = refresh(tmp_path, ["packages/m/pyproject.toml", "pyproject.toml"], known=["uv.lock"])
+    assert files == ("uv.lock",)
+    assert calls == [tmp_path]
+
+
+def with_a_module(root: Path) -> None:
+    """Write a Terraform configuration that calls one local module, and one outside the root."""
+    (root / "module").mkdir()
+    (root / ".terraform.lock.hcl").write_text("", encoding="utf-8")
+    (root / "main.tf").write_text(
+        'module "a" {\n  source = "./module"\n}\nmodule "b" {\n  source = "../outside"\n}\n',
+        encoding="utf-8",
+    )
+    for name in ("providers.tf", "module/versions.tf"):
+        (root / name).write_text("", encoding="utf-8")
+
+
+def test_a_directory_named_like_a_configuration_file_is_not_read(tmp_path: Path) -> None:
+    """Reading it raised, and the run ended in the middle of a group."""
+    with_a_module(tmp_path)
+    (tmp_path / "old.tf").mkdir()
+    known = [".terraform.lock.hcl"]
+    assert refreshed_with(tmp_path, ["module/versions.tf"], known=known) == tuple(known)
+
+
+def test_decided_by_names_every_file_of_the_projects_a_lock_file_covers(tmp_path: Path) -> None:
+    """A cap in a workspace member, or in another .tf file, can be what a later group lifts."""
+    with_a_module(tmp_path)
+    assert decided_by(tmp_path, ["main.tf"], known=[".terraform.lock.hcl"]) == [
+        "main.tf",
+        ".terraform.lock.hcl",
+        "providers.tf",
+        "module/versions.tf",
+    ]
+    (tmp_path / "app").mkdir()
+    for name in ("pyproject.toml", "app/pyproject.toml"):
+        (tmp_path / name).write_text("[project]\n", encoding="utf-8")
+    (tmp_path / "uv.lock").write_text('source = { editable = "app" }\n', encoding="utf-8")
+    assert decided_by(tmp_path, ["pyproject.toml"], known=["uv.lock"]) == [
+        "pyproject.toml",
+        "uv.lock",
+        "app/pyproject.toml",
+    ]

@@ -7,7 +7,6 @@ the group goes in. What did not lock is tried again once the other groups are in
 
 from dataclasses import dataclass, field
 from enum import Enum
-from functools import partial
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
@@ -21,8 +20,8 @@ from renovate_apply.errors import (
     ReplaceError,
 )
 from renovate_apply.files import apply_group, restore, snapshot
-from renovate_apply.git import commit, is_tracked, stage
-from renovate_apply.lockfiles import refresh, refreshed_with
+from renovate_apply.git import commit, stage
+from renovate_apply.lockfiles import decided_by, refresh, refreshed_with
 from renovate_apply.messages import body, message
 from renovate_apply.models import Held
 from renovate_apply.report import (
@@ -65,6 +64,9 @@ class Run:
     prefix: str
     mode: Mode
     lock: bool
+    lock_files: tuple[str, ...]
+    """Every lock file that git tracks and this tool can refresh."""
+
     drafts: dict[str, str] | None
     """The texts a dry run would have written so far, by package file; None when it writes."""
 
@@ -83,7 +85,7 @@ class Outcome:
     explained: set[tuple[str, str, str]] = field(default_factory=set)
     """The updates that did not lock and whose reason was printed."""
 
-    fruitless: dict[frozenset[int], tuple[Group, Mapping[str, str]]] = field(default_factory=dict)
+    fruitless: dict[frozenset[int], tuple[Group, Mapping[str, bytes]]] = field(default_factory=dict)
     """
     What the files held when these updates were left, and none of them could be added.
 
@@ -98,11 +100,11 @@ class Outcome:
         """Return how many of Renovate's branches have an update that failed."""
         return len({update.branch_name for update in self.lost})
 
-    def remember(self, one: Group, files: Mapping[str, str]) -> None:
+    def remember(self, one: Group, files: Mapping[str, bytes]) -> None:
         """Note that no update of *one* could be added to what *files* hold."""
         self.fruitless[_ids(one.updates)] = one, files
 
-    def left_on(self, one: Group) -> Mapping[str, str] | None:
+    def left_on(self, one: Group) -> Mapping[str, bytes] | None:
         """Return what the files held when no update of *one* could be added, if it was tried."""
         known = self.fruitless.get(_ids(one.updates))
         return None if known is None else known[1]
@@ -202,7 +204,8 @@ def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
     if not parts:
         return
     ready = _only(one, parts)
-    if outcome.left_on(ready) == _state(run, ready):
+    tried = outcome.left_on(ready)
+    if tried is not None and tried == _deciding(run, ready):
         outcome.wait(ready.updates, HELD_NO_SOLUTION)
         return
     try:
@@ -216,7 +219,7 @@ def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
             unsolved = [part for part, why in solution.left if isinstance(why, NoSolutionError)]
             if unsolved:
                 left = _only(ready, unsolved)
-                outcome.remember(left, _state(run, left))
+                outcome.remember(left, _deciding(run, left))
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         outcome.stopped = isinstance(error, GitError)
@@ -354,11 +357,21 @@ def _state(run: Run, one: Group) -> dict[str, str]:
     return snapshot(run.root, (*one.package_files, *_lock_files(run, one.package_files)))
 
 
+def _deciding(run: Run, one: Group) -> dict[str, bytes]:
+    """Return what every file that decides whether a group locks holds now."""
+    if not run.lock:
+        return {}
+    files = decided_by(run.root, one.package_files, known=run.lock_files)
+    return {file: (run.root / file).read_bytes() for file in files}
+
+
 def _lock_files(run: Run, package_files: Sequence[str]) -> tuple[str, ...]:
     """Return the lock files that a change to *package_files* refreshes."""
     if not run.lock:
         return ()
-    return refreshed_with(run.root, package_files, tracked=partial(is_tracked, run.root))
+    found = refreshed_with(run.root, package_files, known=run.lock_files)
+    # Renovate only sees lock files in the repository; an ignored one is no part of the commit.
+    return tuple(lock_file for lock_file in found if lock_file in run.lock_files)
 
 
 def _only(one: Group, parts: Sequence[Part]) -> Group:
@@ -428,6 +441,11 @@ def _refresh(run: Run, one: Group, package_files: Sequence[str]) -> tuple[str, .
     """Refresh the lock files beside *package_files* for the updates of *one*."""
     lock_updates = [update for update in one.updates if update.is_lockfile_update]
     moved = [update for update in one.updates if not update.is_lockfile_update]
-    # Renovate only sees lock files in the repository; an ignored one is no part of the commit.
-    tracked = partial(is_tracked, run.root)
-    return refresh(run.root, package_files, lock_updates, moved=moved, tracked=tracked)
+    return refresh(
+        run.root,
+        package_files,
+        lock_updates,
+        moved=moved,
+        tracked=run.lock_files.__contains__,
+        known=run.lock_files,
+    )

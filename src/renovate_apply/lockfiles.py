@@ -24,7 +24,9 @@ provider. So the providers the group moves are dropped from the lock file first,
 ``init`` locks them again, leaving the others where they were.
 """
 
+import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess  # nosec B404  # only used to run a package manager, with an argv from _LOCKERS
@@ -32,7 +34,8 @@ import tempfile
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
-lazy from collections.abc import Callable, Sequence
+from typing import NamedTuple
+lazy from collections.abc import Callable, Iterable, Sequence
 
 from renovate_apply.errors import LockError, NoSolutionError
 lazy from renovate_apply.models import Update
@@ -77,6 +80,9 @@ class Locker:
     data_dir_env: str = ""
     """The variable that moves the tool's downloads, pointed at a scratch directory for each run."""
 
+    covers: Callable[[Path, str], set[str]] = lambda _root, _lock_file: set()
+    """The directories, from the root, of the other projects that a lock file covers."""
+
     unlock: Callable[[str, Sequence[str]], str] = lambda text, _names: text
     """Drop the named packages from the lock file's text, so that the tool locks them anew."""
 
@@ -91,6 +97,50 @@ class Locker:
             return any(fnmatchcase(name, pattern) for pattern in self.patterns)
         return name in {self.manifest, *self.inputs}
 
+    def files_in(self, root: Path, directory: str) -> list[str]:
+        """Return the files in *directory* that this tool reads, as paths from the root."""
+        if self.patterns:
+            names = sorted(file.name for file in (root / directory).glob("*"))
+            names = [name for name in names if self.reads(name)]
+        else:
+            names = [self.manifest, *self.inputs]
+        # is_file: an editor can leave a broken link that is named like the file, .#main.tf
+        return [_joined(directory, name) for name in names if (root / directory / name).is_file()]
+
+
+_UV_PATH = re.compile(r'\b(?:editable|virtual|directory) = "(?P<path>[^"]+)"')
+_MODULE_PATH = re.compile(r'^\s*source\s*=\s*"(?P<path>\.{1,2}/[^"]*)"', re.MULTILINE)
+
+
+def _uv_projects(root: Path, lock_file: str) -> set[str]:
+    """Return the workspace members and path dependencies that a uv.lock records."""
+    text = (root / lock_file).read_text(encoding="utf-8", errors="replace")
+    return _paths_from(lock_file, (found["path"] for found in _UV_PATH.finditer(text)))
+
+
+def _npm_projects(root: Path, lock_file: str) -> set[str]:
+    """Return the workspace members and file: dependencies that a package-lock.json records."""
+    try:
+        packages = json.loads((root / lock_file).read_text(encoding="utf-8")).get("packages")
+    except ValueError, AttributeError:
+        return set()  # npm itself says what is wrong with it
+    paths = packages if isinstance(packages, dict) else ()
+    return _paths_from(lock_file, (path for path in paths if "node_modules/" not in path))
+
+
+def _terraform_modules(root: Path, lock_file: str) -> set[str]:
+    """Return the local modules that the configuration beside a Terraform lock file calls."""
+    found: set[str] = set()
+    waiting = [str(PurePosixPath(lock_file).parent)]
+    while waiting:
+        directory = waiting.pop()
+        for file in TERRAFORM.files_in(root, directory):
+            text = (root / file).read_text(encoding="utf-8", errors="replace")
+            called = _paths_from(file, (one["path"] for one in _MODULE_PATH.finditer(text))) - found
+            found |= called
+            waiting += called
+    return found
+
 
 UV = Locker(
     manifest="pyproject.toml",
@@ -102,6 +152,7 @@ UV = Locker(
         "incompatible with the project's Python requirement",
     ),
     inputs=(".python-version",),
+    covers=_uv_projects,
     manager="pep621",
     pin=lambda name, version: ("--upgrade-package", f"{name}=={version}"),
     upgrade=("uv", "lock", "--upgrade"),
@@ -116,6 +167,7 @@ NPM = Locker(
     no_solution=("code ERESOLVE", "code ETARGET"),
     # npm only warns about a peer conflict that an edit brings in, and npm ci then refuses it.
     checks_twice=True,
+    covers=_npm_projects,
     manager="npm",
     pin=lambda name, version: (f"{name}@{version}",),
     rewrites_manifest=True,
@@ -153,7 +205,8 @@ def _terraform(program: str, lock_marker: str = "") -> Locker:
         patterns=("*.tf", "*.tofu"),
         lock_file=".terraform.lock.hcl",
         argv=init,
-        no_solution=("no available releases match",),
+        no_solution=("no available releases match", "does not match configured version constraint"),
+        covers=_terraform_modules,
         manager="terraform",
         upgrade=(*init, "-upgrade"),
         lock_marker=lock_marker,
@@ -192,16 +245,19 @@ def lock_file_of(update: Update) -> str | None:
     return _joined(update.directory, locker.lock_file)
 
 
-def refresh(
+def refresh(  # noqa: PLR0913 - what was edited, and which lock files may follow
     root: Path,
     package_files: Sequence[str],
     lock_updates: Sequence[Update] = (),
     *,
     moved: Sequence[Update] = (),
     tracked: Callable[[str], bool] = lambda _path: True,
+    known: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """
-    Refresh the lock file of every edited manifest that has one beside it, and *tracked* accepts.
+    Refresh the lock files of every edited manifest, and return those whose content changed.
+
+    They are the one beside it and those of *known* that cover its project, if *tracked* accepts.
 
     Each of *lock_updates*, which ``can_move_in_lock`` accepted, is moved to its new version in the
     lock file of its own manifest. *moved* are the group's edits: a lock file that keeps a version
@@ -211,17 +267,17 @@ def refresh(
     commit them together with the manifest. When one of them fails, every lock file is put back as
     it was, so a group that touches two projects does not leave the first one relocked.
     """
-    targets = [target for target in _targets(root, package_files) if tracked(target[2])]
+    targets = [one for one in _targets(root, package_files, known) if tracked(one.lock_file)]
     _require_lock_files(targets, lock_updates)
     return _each(
         root,
         targets,
-        lambda locker, directory: _relock(
+        lambda target: _relock(
             root,
-            locker,
-            directory,
-            _specs(locker, directory, lock_updates),
-            _forgotten(locker, directory, moved),
+            target.locker,
+            target.directory,
+            _specs(target.locker, target.directory, lock_updates),
+            _forgotten(target, moved),
         ),
     )
 
@@ -230,10 +286,27 @@ def refreshed_with(
     root: Path,
     package_files: Sequence[str],
     *,
-    tracked: Callable[[str], bool] = lambda _path: True,
+    known: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Return the lock files that ``refresh`` would refresh for these package files."""
-    return tuple(target[2] for target in _targets(root, package_files) if tracked(target[2]))
+    return tuple(target.lock_file for target in _targets(root, package_files, known))
+
+
+def decided_by(root: Path, package_files: Sequence[str], *, known: Sequence[str]) -> list[str]:
+    """Return every file that decides whether the lock files of *package_files* lock."""
+    files = [*package_files]
+    for target in _targets(root, package_files, known):
+        files.append(target.lock_file)
+        # The projects it covers too: one of them can be what holds a version back.
+        covered = sorted(target.locker.covers(root, target.lock_file))
+        for directory in dict.fromkeys((target.directory or ".", *covered)):
+            files += target.locker.files_in(root, directory)
+    return list(dict.fromkeys(files))
+
+
+def lock_file_names() -> frozenset[str]:
+    """Return the names of the lock files this tool can refresh."""
+    return frozenset(locker.lock_file for locker in _LOCKERS)
 
 
 def maintenance_targets(
@@ -243,7 +316,7 @@ def maintenance_targets(
     tracked: Callable[[str], bool] = lambda _path: True,
 ) -> tuple[str, ...]:
     """Return the lock files that maintenance moves: of each (manager, path) its locker reads."""
-    return tuple(target[2] for target in _maintained(root, package_files, tracked))
+    return tuple(target.lock_file for target in _maintained(root, package_files, tracked))
 
 
 def maintain(
@@ -258,7 +331,7 @@ def maintain(
     Returns the lock files whose content changed. When one fails, every lock file is put back.
     """
     targets = _maintained(root, package_files, tracked)
-    return _each(root, targets, lambda locker, directory: _upgrade(root, locker, directory))
+    return _each(root, targets, lambda one: _upgrade(root, one.locker, one.directory))
 
 
 def _maintained(
@@ -272,19 +345,19 @@ def _maintained(
         for manager, path in package_files
         if (locker := _locker_for(PurePosixPath(path).name)) and locker.manager == manager
     ]
-    return [target for target in _targets(root, paths) if tracked(target[2])]
+    return [target for target in _targets(root, paths) if tracked(target.lock_file)]
 
 
 def _each(
     root: Path,
     targets: Sequence[_Target],
-    action: Callable[[Locker, str], None],
+    action: Callable[[_Target], None],
 ) -> tuple[str, ...]:
     """Run *action* on each target, and return the lock files it changed, or put them all back."""
-    before = {lock_file: (root / lock_file).read_bytes() for _, _, lock_file in targets}
+    before = {target.lock_file: (root / target.lock_file).read_bytes() for target in targets}
     try:
-        for locker, directory, _ in targets:
-            action(locker, directory)
+        for target in targets:
+            action(target)
     except LockError:
         for lock_file, content in before.items():
             (root / lock_file).write_bytes(content)
@@ -310,7 +383,7 @@ def _upgrade(root: Path, locker: Locker, directory: str) -> None:
 def _require_lock_files(targets: Sequence[_Target], lock_updates: Sequence[Update]) -> None:
     """Raise for a lock file update whose lock file is not on disk: there is nothing to move."""
     for update in lock_updates:
-        if not any(_beside(locker, directory, update) for locker, directory, _ in targets):
+        if not any(_beside(target.locker, target.directory, update) for target in targets):
             msg = (
                 f"{update.dep_name}: the report has a lock file update for {update.package_file}, "
                 "but there is no lock file beside it."
@@ -318,22 +391,59 @@ def _require_lock_files(targets: Sequence[_Target], lock_updates: Sequence[Updat
             raise LockError(msg)
 
 
-type _Target = tuple[Locker, str, str]
+class _Target(NamedTuple):
+    """One lock file to refresh, and the package files that ask for it."""
+
+    locker: Locker
+    directory: str
+    lock_file: str
+    package_files: tuple[str, ...]
 
 
-def _targets(root: Path, package_files: Sequence[str]) -> list[_Target]:
-    """Return each edited manifest's locker, directory and lock file, each lock file once."""
+def _targets(root: Path, package_files: Sequence[str], known: Sequence[str] = ()) -> list[_Target]:
+    """
+    Return the targets of the edited manifests, each lock file once.
+
+    A manifest decides the lock file beside it, and each of the *known* lock files that covers its
+    directory: a workspace root's, or that of a project that depends on it by path.
+    """
     found: dict[str, _Target] = {}
     for package_file in package_files:
         path = PurePosixPath(package_file)
         locker = _locker_for(path.name)
         if locker is None:
             continue
-        directory = _directory(package_file)
-        lock_file = _joined(directory, locker.lock_file)
-        if lock_file not in found and (root / lock_file).exists():
-            found[lock_file] = (_owner(root / lock_file, path.name), directory, lock_file)
+        beside = _joined(_directory(package_file), locker.lock_file)
+        for lock_file in dict.fromkeys((beside, *_covering(root, locker, package_file, known))):
+            if not (root / lock_file).exists():
+                continue
+            owner = _owner(root / lock_file, path.name)
+            before = found[lock_file].package_files if lock_file in found else ()
+            found[lock_file] = _Target(
+                owner, _directory(lock_file), lock_file, (*before, package_file)
+            )
     return list(found.values())
+
+
+def _covering(root: Path, locker: Locker, package_file: str, known: Sequence[str]) -> list[str]:
+    """Return the *known* lock files that hold what the project of *package_file* depends on."""
+    path = PurePosixPath(package_file)
+    if path.name in locker.inputs:
+        return []
+    directory = str(path.parent)
+    return [
+        lock_file
+        for lock_file in known
+        if PurePosixPath(lock_file).name == locker.lock_file
+        and _directory(lock_file) != _directory(package_file)
+        and directory in locker.covers(root, lock_file)
+    ]
+
+
+def _paths_from(lock_file: str, paths: Iterable[str]) -> set[str]:
+    """Return *paths*, relative to the directory of *lock_file*, from the root, if under it."""
+    found = {posixpath.normpath(posixpath.join(_directory(lock_file), path)) for path in paths}
+    return {path for path in found if path != ".." and not path.startswith(("../", "/"))}
 
 
 def _owner(lock_file: Path, manifest: str) -> Locker:
@@ -356,14 +466,14 @@ def _specs(locker: Locker, directory: str, lock_updates: Sequence[Update]) -> li
     ]
 
 
-def _forgotten(locker: Locker, directory: str, moved: Sequence[Update]) -> list[str]:
-    """Return the providers of *directory* whose edit leaves the lock file's version behind."""
+def _forgotten(target: _Target, moved: Sequence[Update]) -> list[str]:
+    """Return the providers whose edit leaves the version in the lock file of *target* behind."""
     return [
         update.package_name or update.dep_name
         for update in moved
-        if update.manager == locker.manager
+        if update.manager == target.locker.manager
         and update.dep_type in _PROVIDER_TYPES
-        and _beside(locker, directory, update)
+        and update.package_file in target.package_files
     ]
 
 
@@ -449,7 +559,9 @@ def _run(
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
         msg = f"{' '.join(command[:2])} failed in {directory or '.'}:\n{detail}"
-        unsolved = any(text in detail for text in locker.no_solution)
+        # Terraform wraps its messages in the middle of a sentence.
+        said = " ".join(detail.split())
+        unsolved = any(text in said for text in locker.no_solution)
         raise (NoSolutionError if unsolved else LockError)(msg)
 
 

@@ -26,8 +26,15 @@ from renovate_apply.applying import Mode, Run, err, out, perform
 from renovate_apply.config import repository_defaults
 from renovate_apply.errors import RenovateApplyError
 from renovate_apply.files import repeats_of
-from renovate_apply.git import commit, is_tracked, require_clean, require_repository, stage
-from renovate_apply.lockfiles import maintain, maintenance_targets
+from renovate_apply.git import (
+    commit,
+    is_tracked,
+    require_clean,
+    require_repository,
+    stage,
+    tracked_named,
+)
+from renovate_apply.lockfiles import lock_file_names, maintain, maintenance_targets
 from renovate_apply.messages import DEFAULT_PREFIX
 from renovate_apply.models import Held
 from renovate_apply.report import (
@@ -125,10 +132,12 @@ def apply_updates(  # noqa: PLR0913 - every argument is one switch of a single f
             renovate_version=renovate_version,
             token=token,
         )
+        lock_files = tracked_named(root, lock_file_names()) if lock else ()
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         raise SystemExit(1) from error
-    run = Run(root, prefix, mode, lock=lock, drafts={} if mode is Mode.DRY_RUN else None)
+    drafts: dict[str, str] | None = {} if mode is Mode.DRY_RUN else None
+    run = Run(root, prefix, mode, lock=lock, lock_files=lock_files, drafts=drafts)
     outcome = perform(run, groups)
     total, failed, applied = len(groups), outcome.failed, outcome.applied
     if lock_maintenance and lock and not outcome.stopped:

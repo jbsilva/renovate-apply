@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format is based on
   with the ones left out of other groups.
 - An update whose text is not in the file, or whose release does not build, no longer fails the rest
   of its group.
+- An edit to a workspace member, a path dependency, or a local Terraform module refreshes the lock
+  files that cover it, wherever they are.
 
 ### Fixed
 
@@ -26,6 +28,7 @@ All notable changes to this project are documented here. The format is based on
   edit stopped because no name comes before the version.
 - npm: a peer dependency conflict is found before the commit. Before, npm accepted it with a
   warning, and `npm ci` refused the lock file.
+- A failed `git ls-files` stops the run. Before, no lock file was refreshed.
 
 ## [0.2.0] - 2026-11-13
 

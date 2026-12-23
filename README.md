@@ -174,9 +174,9 @@ reason:
   `matchUpdateTypes: ["digest"]` and `enabled: false` stops Renovate from opening a branch. The
   report still lists the update with no sign that it is off. Name the dependency in `--skip`.
 - **Lock files: uv, npm, Terraform and OpenTofu only.** `uv.lock`, `package-lock.json` and
-  `.terraform.lock.hcl` are refreshed and committed with the file they lock, if it is beside them.
-  Any other lock file, such as `yarn.lock` or `pnpm-lock.yaml`, is left untouched, so run its update
-  yourself.
+  `.terraform.lock.hcl` are refreshed and committed with the file they lock, workspaces, path
+  dependencies and local modules included. Any other lock file, such as `yarn.lock` or
+  `pnpm-lock.yaml`, is left untouched, so run its update yourself.
 - **Renovate's lock file maintenance runs only with `--lock-maintenance`.** That branch carries no
   dependency updates, so the report does not say whether your configuration turns it on.
 - **An update that cannot be applied is reported and passed over.** The rest of its group and the
