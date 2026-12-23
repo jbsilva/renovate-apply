@@ -17,9 +17,12 @@ from helpers import (
     wrangler_updates,
 )
 
-from renovate_apply import main as main_module
+from renovate_apply import (
+    applying,
+    main as main_module,
+)
+from renovate_apply.applying import NOTHING_LEFT
 from renovate_apply.errors import LockError, NoSolutionError
-from renovate_apply.main import NOTHING_LEFT
 from renovate_apply.models import Update
 from renovate_apply.report import HELD_NO_SOLUTION
 
@@ -644,7 +647,7 @@ def test_refreshes_the_lock_file_beside_an_edited_manifest(
 ) -> None:
     """The manifest and the lock file that matches it belong in the same commit."""
     with_manifest(repo)
-    monkeypatch.setattr(main_module, "refresh", relocks)
+    monkeypatch.setattr(applying, "refresh", relocks)
     given_report(monkeypatch, manifest_update())
     assert run_cli(str(repo)) == 0
 
@@ -666,7 +669,7 @@ def test_refresh_hears_which_dependencies_the_group_edited(
         heard.append(kwargs.get("moved"))
         return relocks(root, package_files)
 
-    monkeypatch.setattr(main_module, "refresh", refresh)
+    monkeypatch.setattr(applying, "refresh", refresh)
     update = manifest_update()
     given_report(monkeypatch, update)
     assert run_cli(str(repo)) == 0
@@ -687,7 +690,7 @@ def test_a_group_that_does_not_lock_is_undone_and_held_back(
     """
     with_manifest(repo)
     monkeypatch.setattr(
-        main_module,
+        applying,
         "refresh",
         fails_to_lock(NoSolutionError("uv lock failed in .:\nNo solution found")),
     )
@@ -710,7 +713,7 @@ def test_a_group_held_back_alone_leaves_nothing_to_apply(
 ) -> None:
     """When the one group does not lock, the run says nothing was applied, and does not fail."""
     with_manifest(repo)
-    monkeypatch.setattr(main_module, "refresh", fails_to_lock(NoSolutionError("no solution")))
+    monkeypatch.setattr(applying, "refresh", fails_to_lock(NoSolutionError("no solution")))
     given_report(monkeypatch, manifest_update())
     assert run_cli(str(repo)) == 0
 
@@ -779,7 +782,7 @@ def given_a_resolver(
         (root / "uv.lock").write_text(text, encoding="utf-8")
         return ("uv.lock",)
 
-    monkeypatch.setattr(main_module, "refresh", refresh)
+    monkeypatch.setattr(applying, "refresh", refresh)
 
 
 def moved_in(repo: Path, commit: str = "HEAD") -> list[str]:
@@ -1031,7 +1034,7 @@ def test_commits_a_lock_file_update_with_the_manifest_unchanged(
         (root / "package-lock.json").write_text('{"osls": "4.5.0"}\n', encoding="utf-8")
         return ("package-lock.json",)
 
-    monkeypatch.setattr(main_module, "refresh", refresh)
+    monkeypatch.setattr(applying, "refresh", refresh)
     given_report(monkeypatch, npm_lock_update())
     assert run_cli(str(repo)) == 0
 
@@ -1059,7 +1062,7 @@ def test_a_group_an_earlier_group_already_made_is_not_a_failure(
         lock.write_text('{"fixed": true}\n', encoding="utf-8")
         return ("package-lock.json",)
 
-    monkeypatch.setattr(main_module, "refresh", refresh)
+    monkeypatch.setattr(applying, "refresh", refresh)
     repair = npm_lock_update(
         dep_name="serverless-domain-manager",
         update_type="major",
@@ -1085,7 +1088,7 @@ def test_a_run_whose_only_group_has_nothing_to_commit_applies_nothing(
     (repo / "package-lock.json").write_text("{}\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "add an npm project")
-    monkeypatch.setattr(main_module, "refresh", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(applying, "refresh", lambda *_args, **_kwargs: ())
     given_report(monkeypatch, npm_lock_update())
     assert run_cli(str(repo), mode) == 0
 
@@ -1148,7 +1151,7 @@ def test_a_lock_that_fails_for_another_reason_fails_the_group(
 ) -> None:
     """A uv that could not run says nothing about the update, so the run fails, still undone."""
     with_manifest(repo)
-    monkeypatch.setattr(main_module, "refresh", fails_to_lock(LockError("Failed to fetch")))
+    monkeypatch.setattr(applying, "refresh", fails_to_lock(LockError("Failed to fetch")))
     given_report(monkeypatch, manifest_update())
     assert run_cli(str(repo)) == 1
 
@@ -1164,7 +1167,7 @@ def test_stage_stages_each_group_and_commits_nothing(
 ) -> None:
     """--stage is for one review of the run's own edits in the index, apart from anything else."""
     with_manifest(repo)
-    monkeypatch.setattr(main_module, "refresh", relocks)
+    monkeypatch.setattr(applying, "refresh", relocks)
     given_report(monkeypatch, manifest_update(), docker_update())
     assert run_cli(str(repo), "--stage") == 0
 

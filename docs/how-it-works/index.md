@@ -19,6 +19,7 @@ Each step lives in its own module, so a change in Renovate's output breaks one p
 | -------------- | ---------------------------------------------------------------------------- |
 | `scan.py`      | Runs Renovate and hands back the parsed report.                              |
 | `report.py`    | Flattens the report into `Update` objects, holds some back, groups the rest. |
+| `applying.py`  | Applies each group, and tries again what did not lock.                       |
 | `replace.py`   | Turns one update into one text replacement.                                  |
 | `files.py`     | Reads and writes the package files.                                          |
 | `lockfiles.py` | Refreshes the lock file beside an edited manifest.                           |
