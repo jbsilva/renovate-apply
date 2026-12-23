@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format is based on
 
 - A file that holds only a version, such as `.python-version` or `.nvmrc`, is updated. Before, the
   edit stopped because no name comes before the version.
+- npm: a peer dependency conflict is found before the commit. Before, npm accepted it with a
+  warning, and `npm ci` refused the lock file.
 
 ## [0.2.0] - 2026-11-13
 

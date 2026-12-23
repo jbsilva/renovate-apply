@@ -50,6 +50,9 @@ class Locker:
     no_solution: str
     """What the tool prints when no versions satisfy the manifest, as opposed to failing to run."""
 
+    checks_twice: bool = False
+    """Whether a conflict only fails a second run, which reads the lock file the first one wrote."""
+
     manager: str = ""
     """The Renovate manager whose lock file updates this can make."""
 
@@ -102,6 +105,8 @@ NPM = Locker(
     argv=("npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"),
     # The error code: npm also warns "ERESOLVE overriding" on runs that fail for other reasons.
     no_solution="code ERESOLVE",
+    # npm only warns about a peer conflict that an edit brings in, and npm ci then refuses it.
+    checks_twice=True,
     manager="npm",
     pin=lambda name, version: (f"{name}@{version}",),
     rewrites_manifest=True,
@@ -389,6 +394,8 @@ def _relock(
     if not locker.rewrites_manifest:
         _run(root, locker, directory, specs)
         return
+    if not specs and locker.checks_twice:
+        _run(root, locker, directory)
     if specs:
         manifest = root / directory / locker.manifest
         original = manifest.read_bytes()

@@ -124,8 +124,8 @@ If nothing in the group locks, the group is undone: every file it edited is put 
 lock file included. An update that does not lock does not fail the run. Run it again when the
 dependency that blocks the update releases a version that allows it.
 
-Each try is one run of the package manager. One conflict in a group of ten updates takes about
-eight.
+Each try is one run of the package manager, or two for npm. One conflict in a group of ten updates
+takes about eight tries.
 
 A dry run does not refresh lock files, so it lists such an update as one it would apply. Any other
 failure of the package manager, for example a network error, fails the group instead. The group is

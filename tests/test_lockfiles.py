@@ -188,7 +188,8 @@ def test_refresh_relocks_a_package_json_with_npm(
     monkeypatch.setattr(subprocess, "run", run)
 
     assert refresh(tmp_path, ["package.json"]) == ("package-lock.json",)
-    assert commands == [list(NPM.argv)]
+    # The second run is the one that refuses a peer conflict.
+    assert commands == [list(NPM.argv)] * 2
 
 
 def test_refresh_leaves_out_a_lock_file_that_did_not_change(
@@ -245,7 +246,7 @@ def test_refresh_relocks_uv_and_npm_projects_of_one_group(
 
     files = refresh(tmp_path, ["pyproject.toml", "web/package.json"])
     assert files == ("uv.lock", "web/package-lock.json")
-    assert calls == [("uv", tmp_path), ("npm", tmp_path / "web")]
+    assert calls == [("uv", tmp_path), ("npm", tmp_path / "web"), ("npm", tmp_path / "web")]
 
 
 def test_refresh_does_nothing_for_a_package_json_without_a_lock_file(tmp_path: Path) -> None:
