@@ -656,3 +656,22 @@ def test_apply_all_repeated_hook_anchors_past_other_hooks_on_the_same_rev() -> N
     updated = apply_all(text, [ruff, ruff])
     assert "typos\n    rev: v0.16.5" in updated
     assert updated.count("rev: v0.16.9") == 2
+
+
+def test_same_edit_compares_one_use_when_each_manager_counts_its_own() -> None:
+    """A regex manager can find only the second of two equal lines, as its first use."""
+    text = "FROM python:3.12\n# tool\nFROM python:3.12\n"
+    image = docker_update(
+        manager="dockerfile",
+        dep_name="python",
+        replace_string="python:3.12",
+        replace_template="python:3.13",
+    )
+    regex = replace(
+        image,
+        manager="regex",
+        replace_string="# tool\nFROM python:3.12",
+        replace_template="# tool\nFROM python:3.13",
+    )
+    assert same_edit(text, image, regex, uses=(2, 1))
+    assert not same_edit(text, image, regex, uses=(1, 1))

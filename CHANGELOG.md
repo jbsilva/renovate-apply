@@ -55,6 +55,8 @@ All notable changes to this project are documented here. The format is based on
 - An update was refused when an exact version, such as `=1.0`, was also the end of a range
   (`>=1.0`).
 - An update of an image was refused when the same image with a digest was in the file too.
+- A line that two managers found was updated twice, and failed, when it was the second of two equal
+  lines and one manager found only that one.
 
 ## [0.2.0] - 2026-11-13
 

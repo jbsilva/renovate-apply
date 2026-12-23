@@ -119,13 +119,22 @@ def same_edit(
     if first.manager == second.manager or first.package_file != second.package_file:
         return False
     try:
-        one = apply_all(text, [first] * uses[0], count=False)
-        return one == apply_all(text, [second] * uses[1], count=False)
+        return _with_one_use(text, first, uses[0]) == _with_one_use(text, second, uses[1])
     except ReplaceError:
         return False
 
 
-def apply_all(text: str, updates: Sequence[Update], *, count: bool = True) -> str:
+def _with_one_use(text: str, update: Update, use: int) -> str:
+    """Return *text* with only the *use*-th copy edited, or the last one when there are fewer."""
+    search, replacement = search_and_replacement(update)
+    found = _copies(text, update, search, 0)
+    if not found:
+        raise ReplaceError(_not_there(update, search))
+    at = found[min(use, len(found)) - 1]
+    return text[:at] + replacement + text[at + len(search) :]
+
+
+def apply_all(text: str, updates: Sequence[Update]) -> str:
     """
     Return *text* with every one of *updates* made, in the order the report gave them.
 
@@ -134,9 +143,6 @@ def apply_all(text: str, updates: Sequence[Update], *, count: bool = True) -> st
     same ``replaceString``. Each repeat therefore looks on from where the edit before it ended. A
     string that really is in the file twice is edited twice, and a repeat with nothing left to find
     is a line this run already updated, not a file that moved underneath the report.
-
-    Without *count*, the copies are not counted against the edits, for a caller that asks what one
-    use of a text would become.
     """
     planned = [(update, *search_and_replacement(update)) for update in updates]
     # One key per section, so a search in devDependencies never resumes into peerDependencies.
@@ -147,7 +153,7 @@ def apply_all(text: str, updates: Sequence[Update], *, count: bool = True) -> st
     edits = Counter(keys)
     resume: dict[tuple[str, str | None, str, str], int] = {}
     for (update, search, replacement), key in zip(planned, keys, strict=True):
-        at = _locate(text, update, search, resume.get(key), edits=edits[key] if count else None)
+        at = _locate(text, update, search, resume.get(key), edits=edits[key])
         if at is None:
             continue
         text = text[:at] + replacement + text[at + len(search) :]
@@ -224,13 +230,23 @@ def sized_digest(update: Update) -> str | None:
     return new
 
 
+def _copies(text: str, update: Update, search: str, start: int) -> list[int]:
+    """Return every place from *start* where *search* can be this update's text."""
+    if update.replace_string is None:
+        return copies(text, update, search, start)
+    return whole_copies(text, search, start)
+
+
+def _not_there(update: Update, search: str) -> str:
+    """Return what to say when no copy of *search* can be this update's."""
+    where = update.package_file
+    if update.replace_string is None:
+        where = f"{where} after the name {update.dep_name!r}"
+    return f"{update.dep_name}: {search!r} is not in {where}. Was it already updated?"
+
+
 def _locate(
-    text: str,
-    update: Update,
-    search: str,
-    resume: int | None,
-    *,
-    edits: int | None = 1,
+    text: str, update: Update, search: str, resume: int | None, *, edits: int
 ) -> int | None:
     """
     Return where the text to replace starts, refusing to guess when it is not there.
@@ -243,35 +259,20 @@ def _locate(
     order is not the file's, so which copy is this update's is a guess. A bare version also stops
     when it is found in fewer places.
     """
-    start = 0 if resume is None else resume
-    if update.replace_string is None:
-        found = copies(text, update, search, start)
-        if resume is None and edits is not None and found and len(found) != edits:
-            msg = (
-                f"{update.dep_name}: {search!r} follows the name {update.dep_name!r} {len(found)} "
-                f"times in {update.package_file}, and this group edits {edits} of them, so it is "
-                "not clear which ones to edit."
-            )
-            raise ReplaceError(msg)
-        at = found[0] if found else -1
-    else:
-        found = whole_copies(text, search, start)
-        if resume is None and edits is not None and len(found) > edits:
-            msg = (
-                f"{update.dep_name}: {search!r} is in {update.package_file} {len(found)} times, "
-                f"and this group edits {edits} of them, so it is not clear which ones to edit."
-            )
-            raise ReplaceError(msg)
-        at = found[0] if found else -1
-    if at >= 0:
-        return at
+    found = _copies(text, update, search, resume or 0)
     if resume is not None:
-        return None
-    where = update.package_file
-    if update.replace_string is None:
-        where = f"{where} after the name {update.dep_name!r}"
-    msg = f"{update.dep_name}: {search!r} is not in {where}. Was it already updated?"
-    raise ReplaceError(msg)
+        return found[0] if found else None
+    if not found:
+        raise ReplaceError(_not_there(update, search))
+    bare = update.replace_string is None
+    if len(found) > edits or (bare and len(found) != edits):
+        where = f"follows the name {update.dep_name!r}" if bare else "is"
+        msg = (
+            f"{update.dep_name}: {search!r} {where} in {update.package_file} {len(found)} times, "
+            f"and this group edits {edits} of them, so it is not clear which ones to edit."
+        )
+        raise ReplaceError(msg)
+    return found[0]
 
 
 def _moves(current: str | None, new: str | None) -> bool:
