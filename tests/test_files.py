@@ -216,7 +216,7 @@ def test_a_repeat_of_a_bare_version_is_counted_by_dependency(tmp_path: Path) -> 
     """Another hook at the same version, above it, is not a use of this one."""
     hook = "  - repo: https://github.com/org/{}\n    rev: v1.0.0\n"
     text = "repos:\n" + hook.format("foo") + hook.format("bar") + "# again\n" + hook.format("bar")
-    (tmp_path / ".pre-commit-config.yaml").write_text(text, encoding="utf-8")
+    (tmp_path / ".pre-commit-config.yaml").write_text(text, encoding="utf-8", newline="")
     foo = hook_update(dep_name="org/foo", current_value="v1.0.0", new_value="v1.1.0", dep_index=0)
     bars = [replace(foo, dep_name="org/bar", dep_index=index) for index in (1, 2)]
     found = "repo: https://github.com/org/bar\n    rev: v1.0.0"
