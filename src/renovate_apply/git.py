@@ -75,7 +75,7 @@ def require_clean(root: Path) -> None:
     if completed.returncode != 0:
         msg = f"git status failed: {completed.stderr.strip()}"
         raise GitError(msg)
-    changed = completed.stdout.strip()
+    changed = completed.stdout.rstrip()
     if changed:
         msg = (
             "the working copy has changes to tracked files, and a commit would take them too. "

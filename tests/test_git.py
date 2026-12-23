@@ -174,3 +174,10 @@ def test_tracked_named_says_when_git_cannot_list_the_files(tmp_path: Path, git_e
     """Read as no lock file at all, a failure would commit every manifest without its lock file."""
     with pytest.raises(GitError, match="git ls-files failed"):
         tracked_named(tmp_path, {"uv.lock"})
+
+
+def test_require_clean_prints_the_status_as_git_does(repo: Path) -> None:
+    """The first column is the index: without its space, an unstaged change reads as staged."""
+    (repo / "stack" / "compose.yaml").write_text("changed\n", encoding="utf-8")
+    with pytest.raises(WorkingCopyError, match=r"\n M stack/compose\.yaml"):
+        require_clean(repo)
