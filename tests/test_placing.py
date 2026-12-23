@@ -397,3 +397,10 @@ def test_a_table_header_is_found_whatever_ends_its_line(ending: str) -> None:
     update = replace(update, dep_type="dependencies")
     expected = text.replace("1.0", "1.1", 1).replace("\n", ending)
     assert apply_to_text(text.replace("\n", ending), update) == expected
+
+
+def test_an_exact_version_is_not_the_end_of_a_range() -> None:
+    """=1.0 is one version, and the end of >=1.0 is not."""
+    text = '[dependencies]\nserde = "=1.0" # was >=1.0\n'
+    update = _update("serde", ("=1.0", "=1.1"), (), manager="cargo", package_file="Cargo.toml")
+    assert apply_to_text(text, update) == '[dependencies]\nserde = "=1.1" # was >=1.0\n'

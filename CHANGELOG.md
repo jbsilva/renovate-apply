@@ -52,6 +52,8 @@ All notable changes to this project are documented here. The format is based on
 - With `--major`, a new version could be written beside the digest that another branch had just
   pinned for the old version.
 - TOML tables were not told apart in a file with Windows line endings.
+- An update was refused when an exact version, such as `=1.0`, was also the end of a range
+  (`>=1.0`).
 
 ## [0.2.0] - 2026-11-13
 

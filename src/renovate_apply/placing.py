@@ -224,15 +224,19 @@ def _whole_version(text: str, search: str, at: int) -> bool:
     """
     Say whether the text at *at* is a whole version, not part of a longer one or of a range.
 
-    Only a version that starts with a digit checks what comes before it: 1.0 inside 0.1.0, or 9.1.0
-    inside >=9.1.0. One that starts with ==, ^ or v follows a name, as in boto3==1.34.
+    What comes before it counts for a version that starts with a digit, 1.0 inside 0.1.0 or >=1.0,
+    or with an operator, =1.0 inside >=1.0. One that starts with v follows a name.
     """
     after = at + len(search)
     if after < len(text) and text[after] in _VERSION_CHARS:
         return False
-    if at == 0 or search[0] not in _VERSION_DIGITS:
+    if at == 0:
         return True
-    return text[at - 1] not in _VERSION_DIGITS and text[at - 1] not in _RANGE_OPERATORS
+    if search[0] in _RANGE_OPERATORS:
+        return text[at - 1] not in _RANGE_OPERATORS
+    if search[0] in _VERSION_DIGITS:
+        return text[at - 1] not in _VERSION_DIGITS and text[at - 1] not in _RANGE_OPERATORS
+    return True
 
 
 def _belongs_to(text: str, update: Update, at: int, start: int) -> bool:
