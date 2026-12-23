@@ -79,13 +79,33 @@ installing with `uv sync --locked` or `npm ci` would fail on the commit this too
 So when an edited manifest has its lock file beside it, the package manager runs in that directory
 before the commit, and the two are committed together:
 
-| Manifest         | Lock file           | Command                                                                 |
-| ---------------- | ------------------- | ----------------------------------------------------------------------- |
-| `pyproject.toml` | `uv.lock`           | `uv lock`                                                               |
-| `package.json`   | `package-lock.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
+| Manifest         | Lock file             | Command                                                                 |
+| ---------------- | --------------------- | ----------------------------------------------------------------------- |
+| `pyproject.toml` | `uv.lock`             | `uv lock`                                                               |
+| `package.json`   | `package-lock.json`   | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
+| any `.tf` file   | `.terraform.lock.hcl` | `tofu init -backend=false -input=false`, or `terraform init`            |
 
 The npm command writes only the lock file. It does not create `node_modules` and does not run
 install scripts.
+
+### Terraform and OpenTofu
+
+Terraform and OpenTofu use the same lock file name, so the tool reads the lock file to choose the
+program. A lock file that names a provider on `registry.opentofu.org` is refreshed with `tofu`. Any
+other lock file is refreshed with `terraform`.
+
+`init` refuses a lock file whose provider version the new constraint excludes, and `init -upgrade`
+moves every provider. So the tool first removes the providers that the group updates from the lock
+file. A plain `init` then locks them at the newest version that their constraint allows, and leaves
+the other providers where they were. This matches what `uv lock` does after an edit to
+`pyproject.toml`.
+
+`init` downloads the providers and the modules. The tool points `TF_DATA_DIR` at a temporary
+directory for each run, so no `.terraform` directory is left in your repository. `-backend=false`
+means that `init` reads no state and needs no credentials.
+
+A provider update that only moves the lock file (the constraint already allows the new version) is
+held back. Run `tofu init -upgrade` yourself, or pass `--lock-maintenance`.
 
 ```console
 applied  deps: update cyclopts to 4.26.0
@@ -93,8 +113,8 @@ applied  deps: update cyclopts to 4.26.0
     uv.lock  refreshed
 ```
 
-Only uv and npm are handled. Any other lock file, such as `yarn.lock` or `pnpm-lock.yaml`, is left
-alone; run its update yourself.
+Only uv, npm, Terraform, and OpenTofu are handled. Any other lock file, such as `yarn.lock` or
+`pnpm-lock.yaml`, is left alone; run its update yourself.
 
 A manifest in a subdirectory is relocked in that subdirectory, not at the repository root.
 
@@ -156,9 +176,9 @@ hook at the next commit. When the package manager finds no solution, the group i
 
 !!! warning
 
-    If `uv` or `npm` is not on your `PATH` when its lock file needs refreshing, the group fails rather
-    than committing a manifest that no longer matches its lock file. Install it, or pass `--no-lock` and
-    refresh the lock file yourself.
+    If `uv`, `npm`, `tofu`, or `terraform` is not on your `PATH` when its lock file needs refreshing,
+    the group fails rather than committing a manifest that no longer matches its lock file. Install it,
+    or pass `--no-lock` and refresh the lock file yourself.
 
 ### Lock file maintenance
 
@@ -170,6 +190,7 @@ per lock file and commits only the lock files:
 ```bash
 uv lock --upgrade
 npm update --package-lock-only --ignore-scripts --no-audit --no-fund --no-save
+tofu init -backend=false -input=false -upgrade
 ```
 
 ```console

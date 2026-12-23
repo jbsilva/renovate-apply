@@ -209,3 +209,22 @@ def npm_lock_update(**overrides: object) -> Update:
     }
     fields.update(overrides)
     return Update(**fields)
+
+
+def provider_update(**overrides: object) -> Update:
+    """Return a provider constraint bump, as the terraform manager reports one."""
+    fields: dict[str, Any] = {
+        "manager": "terraform",
+        "package_file": "infra/versions.tf",
+        "dep_name": "cloudflare",
+        "package_name": "cloudflare/cloudflare",
+        "dep_type": "required_provider",
+        "update_type": "minor",
+        "branch_name": "renovate/cloudflare-5.x",
+        "current_value": "~> 5.28",
+        "new_value": "~> 5.29",
+        "new_version": "5.29.0",
+        "locked_version": "5.25.0",
+    }
+    fields.update(overrides)
+    return Update(**fields)

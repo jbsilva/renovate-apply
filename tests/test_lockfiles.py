@@ -5,10 +5,19 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import npm_lock_update
+from helpers import npm_lock_update, provider_update
 
 from renovate_apply.errors import LockError, NoSolutionError
-from renovate_apply.lockfiles import NPM, UV, maintain, maintenance_targets, refresh
+from renovate_apply.lockfiles import (
+    NPM,
+    OPENTOFU,
+    TERRAFORM,
+    UV,
+    can_move_in_lock,
+    maintain,
+    maintenance_targets,
+    refresh,
+)
 
 
 def relocked(argv: list[str], cwd: object) -> subprocess.CompletedProcess[str]:
@@ -431,3 +440,221 @@ def test_maintain_puts_every_lock_file_back_when_one_fails(
     with pytest.raises(LockError, match="npm update failed"):
         maintain(tmp_path, [("pep621", "pyproject.toml"), ("npm", "package.json")])
     assert (tmp_path / "uv.lock").read_text(encoding="utf-8") == "version = 1\n"
+
+
+def _provider_block(registry: str, name: str, version: str) -> str:
+    return (
+        f'provider "{registry}/{name}" {{\n  version     = "{version}"\n'
+        f'  hashes = [\n    "h1:abc=",\n  ]\n}}\n'
+    )
+
+
+def with_terraform_project(root: Path, registry: str = "registry.opentofu.org") -> Path:
+    """Write a configuration whose lock file holds two providers, as init writes it."""
+    infra = root / "infra"
+    infra.mkdir()
+    (infra / "versions.tf").write_text("terraform {}\n", encoding="utf-8")
+    lock = infra / ".terraform.lock.hcl"
+    lock.write_text(
+        "# This file is maintained automatically.\n\n"
+        + _provider_block(registry, "cloudflare/cloudflare", "5.25.0")
+        + "\n"
+        + _provider_block(registry, "hashicorp/random", "3.5.1"),
+        encoding="utf-8",
+    )
+    return lock
+
+
+class InitRecorder:
+    """A stand-in for subprocess.run that keeps what init saw, then locks anew."""
+
+    def __init__(self) -> None:
+        """Start with nothing seen."""
+        self.argv: list[str] = []
+        self.lock_seen = ""
+        self.data_dir = ""
+
+    def __call__(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record the argv, the scratch directory, and the lock file, then append to it."""
+        cwd = kwargs["cwd"]
+        env = kwargs["env"]
+        assert isinstance(cwd, Path)
+        assert isinstance(env, dict)
+        self.argv = argv
+        self.data_dir = env["TF_DATA_DIR"]
+        lock = cwd / ".terraform.lock.hcl"
+        self.lock_seen = lock.read_text(encoding="utf-8")
+        lock.write_text(self.lock_seen + "relocked\n", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def test_refresh_relocks_only_the_provider_the_group_moves(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    The new constraint excludes the locked version, and init refuses such a lock.
+
+    So the moved provider leaves the lock file before init, and the other one stays locked.
+    """
+    with_terraform_project(tmp_path)
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+
+    changed = refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
+
+    assert changed == ("infra/.terraform.lock.hcl",)
+    assert init.argv == list(OPENTOFU.argv)
+    assert init.argv[:2] == ["tofu", "init"]
+    assert "-backend=false" in init.argv
+    assert "cloudflare/cloudflare" not in init.lock_seen
+    assert 'provider "registry.opentofu.org/hashicorp/random"' in init.lock_seen
+
+
+def test_refresh_keeps_the_downloads_of_init_out_of_the_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Init installs providers and modules; TF_DATA_DIR sends them to a scratch directory."""
+    with_terraform_project(tmp_path)
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+
+    refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
+
+    assert init.data_dir
+    assert not Path(init.data_dir).is_relative_to(tmp_path)
+    assert not Path(init.data_dir).exists()
+
+
+def test_refresh_runs_terraform_for_a_terraform_lock_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock file's registry tells the two tools apart: they read the same .tf files."""
+    with_terraform_project(tmp_path, registry="registry.terraform.io")
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+
+    refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
+
+    assert init.argv == list(TERRAFORM.argv)
+    assert "cloudflare/cloudflare" not in init.lock_seen
+
+
+def test_refresh_reads_a_provider_with_no_namespace_as_hashicorp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A provider with no source attribute comes from the hashicorp namespace."""
+    with_terraform_project(tmp_path)
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+    update = provider_update(dep_name="random", package_name=None)
+
+    refresh(tmp_path, ["infra/versions.tf"], moved=[update])
+
+    assert "hashicorp/random" not in init.lock_seen
+    assert "cloudflare/cloudflare" in init.lock_seen
+
+
+def test_refresh_keeps_every_provider_for_a_module_update(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A module is not in the lock file, but its new version can need another provider."""
+    lock = with_terraform_project(tmp_path)
+    before = lock.read_text(encoding="utf-8")
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+    update = provider_update(
+        dep_name="vpc", package_name="terraform-aws-modules/vpc/aws", dep_type="module"
+    )
+
+    refresh(tmp_path, ["infra/main.tf"], moved=[update])
+
+    assert init.lock_seen == before
+
+
+def test_refresh_relocks_beside_a_tofu_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenTofu also reads .tofu files, and Renovate's terraform manager finds them."""
+    with_terraform_project(tmp_path)
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+    update = provider_update(package_file="infra/versions.tofu")
+
+    assert refresh(tmp_path, ["infra/versions.tofu"], moved=[update]) == (
+        "infra/.terraform.lock.hcl",
+    )
+    assert "cloudflare/cloudflare" not in init.lock_seen
+
+
+def test_refresh_puts_the_forgotten_provider_back_when_init_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A constraint that no release meets holds the group back, with the lock file as it was."""
+    lock = with_terraform_project(tmp_path)
+    before = lock.read_text(encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **_kwargs: subprocess.CompletedProcess(
+            argv,
+            1,
+            "",
+            "Could not resolve provider cloudflare/cloudflare: no available releases match the\n"
+            "given constraints ~> 99.0",
+        ),
+    )
+
+    with pytest.raises(NoSolutionError, match="tofu init failed in infra"):
+        refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
+    assert lock.read_text(encoding="utf-8") == before
+
+
+def test_refresh_says_what_to_do_when_tofu_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The message names the program the lock file needs, not Terraform when it is OpenTofu's."""
+    with_terraform_project(tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    with pytest.raises(LockError, match="tofu is not on PATH"):
+        refresh(tmp_path, ["infra/versions.tf"], moved=[provider_update()])
+
+
+def test_a_provider_that_moves_only_in_the_lock_file_is_held() -> None:
+    """Neither init nor init -upgrade moves one provider to one version."""
+    update = provider_update(is_lockfile_update=True, lock_files=("infra/.terraform.lock.hcl",))
+    assert not can_move_in_lock(update)
+
+
+def test_maintain_upgrades_every_provider_and_keeps_the_configuration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Maintenance is init -upgrade: every provider moves to the newest its constraint allows."""
+    lock = with_terraform_project(tmp_path)
+    init = InitRecorder()
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", init)
+    found = [("terraform", "infra/versions.tf"), ("terraform", "infra/main.tf")]
+
+    assert maintenance_targets(tmp_path, found) == ("infra/.terraform.lock.hcl",)
+    assert maintain(tmp_path, found) == ("infra/.terraform.lock.hcl",)
+    assert init.argv == list(OPENTOFU.upgrade)
+    assert init.argv[-1] == "-upgrade"
+    assert lock.read_text(encoding="utf-8").endswith("relocked\n")
+    assert (tmp_path / "infra" / "versions.tf").read_text(encoding="utf-8") == "terraform {}\n"

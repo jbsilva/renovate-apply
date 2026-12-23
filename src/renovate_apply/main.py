@@ -346,9 +346,10 @@ def _relock(root: Path, one: Group, originals: dict[str, str]) -> tuple[str, ...
     """
     try:
         lock_updates = [update for update in one.updates if update.is_lockfile_update]
+        moved = [update for update in one.updates if not update.is_lockfile_update]
         # Renovate only sees lock files in the repository; an ignored one is no part of the commit.
         tracked = partial(is_tracked, root)
-        return refresh(root, one.package_files, lock_updates, tracked=tracked)
+        return refresh(root, one.package_files, lock_updates, moved=moved, tracked=tracked)
     except LockError:
         restore(root, originals)
         raise

@@ -59,7 +59,8 @@ Renovate's security fixes are lock file updates by default, because its `vulnera
 An npm alias, such as `"foo": "npm:bar@^1.0.0"`, is also held. To move an alias, npm needs a command
 that names both the alias and the package. This tool does not run that form.
 
-Any other lock file update is held, for example one for a `yarn.lock`, with this reason:
+Any other lock file update is held, for example one for a `yarn.lock` or a `.terraform.lock.hcl`,
+with this reason:
 
 ```console
 Held back:

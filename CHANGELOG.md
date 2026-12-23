@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Terraform and OpenTofu: `.terraform.lock.hcl` is relocked with the `.tf` file whose provider
+  constraint changed, and `--lock-maintenance` upgrades it. Before, the commit kept the old version
+  in the lock file, and `init` refused it.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added

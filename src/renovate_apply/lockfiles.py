@@ -17,11 +17,20 @@ the lock file match it again while it keeps the version just locked.
 
 Lock file maintenance moves every dependency in its lock file to the newest version the manifest
 allows, as Renovate's lock file maintenance branch does.
+
+Terraform and OpenTofu lock their providers in ``.terraform.lock.hcl``, beside any ``.tf`` file.
+``init`` refuses a lock that the new constraint excludes, and ``init -upgrade`` moves every
+provider. So the providers the group moves are dropped from the lock file first, and a plain
+``init`` locks them again, leaving the others where they were.
 """
 
+import os
+import re
 import shutil
 import subprocess  # nosec B404  # only used to run a package manager, with an argv from _LOCKERS
+import tempfile
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 lazy from collections.abc import Callable, Sequence
 
@@ -34,6 +43,8 @@ class Locker:
     """One package manager: the manifest it reads, its lock file, and how to refresh it."""
 
     manifest: str
+    """The manifest's file name, or a pattern for a manager that reads every file of one kind."""
+
     lock_file: str
     argv: tuple[str, ...]
     no_solution: str
@@ -42,8 +53,8 @@ class Locker:
     manager: str = ""
     """The Renovate manager whose lock file updates this can make."""
 
-    pin: Callable[[str, str], tuple[str, ...]] = lambda _name, _version: ()
-    """The arguments that lock one package at one version."""
+    pin: Callable[[str, str], tuple[str, ...]] | None = None
+    """The arguments that lock one package at one version, if the tool can do that."""
 
     rewrites_manifest: bool = False
     """Whether pinning also writes the version into the manifest, which then has to be put back."""
@@ -51,10 +62,28 @@ class Locker:
     upgrade: tuple[str, ...] = ()
     """The command that moves every dependency to the newest version the manifest allows."""
 
+    patterns: tuple[str, ...] = ()
+    """For a manager with no fixed manifest name: the file name patterns it reads."""
+
+    lock_marker: str = ""
+    """Text that only this tool's lock file holds, when two tools share one lock file name."""
+
+    data_dir_env: str = ""
+    """The variable that moves the tool's downloads, pointed at a scratch directory for each run."""
+
+    unlock: Callable[[str, Sequence[str]], str] = lambda text, _names: text
+    """Drop the named packages from the lock file's text, so that the tool locks them anew."""
+
     @property
     def program(self) -> str:
         """Return the program that has to be on PATH."""
         return self.argv[0]
+
+    def reads(self, name: str) -> bool:
+        """Say whether a file of this name is one of the manifests this tool locks."""
+        if self.patterns:
+            return any(fnmatchcase(name, pattern) for pattern in self.patterns)
+        return name == self.manifest
 
 
 UV = Locker(
@@ -81,13 +110,59 @@ NPM = Locker(
         "--no-save",
     ),
 )
-_LOCKERS = (UV, NPM)
+_PROVIDER_BLOCK = re.compile(
+    r'^provider "(?P<address>[^"]+)" \{\n.*?^\}\n\n?', re.MULTILINE | re.DOTALL
+)
+
+
+def _provider(name: str) -> str:
+    """Return the namespace/type of a provider, without a registry host: ``hashicorp`` if none."""
+    parts = name.lower().split("/")
+    return "/".join(parts[-2:]) if len(parts) > 1 else f"hashicorp/{parts[0]}"
+
+
+def _forget_providers(text: str, names: Sequence[str]) -> str:
+    """Drop the lock blocks of the named providers, whatever registry each lock entry names."""
+    wanted = {_provider(name) for name in names}
+    return _PROVIDER_BLOCK.sub(
+        lambda block: "" if _provider(block["address"]) in wanted else block[0], text
+    )
+
+
+def _terraform(program: str, lock_marker: str = "") -> Locker:
+    """Return the locker of Terraform or OpenTofu, which share their manifests and lock file."""
+    # -backend=false reads no state, and the scratch TF_DATA_DIR keeps the downloads out of the
+    # repository.
+    init = (program, "init", "-backend=false", "-input=false", "-no-color")
+    return Locker(
+        manifest="*.tf",
+        patterns=("*.tf", "*.tofu"),
+        lock_file=".terraform.lock.hcl",
+        argv=init,
+        no_solution="no available releases match",
+        manager="terraform",
+        upgrade=(*init, "-upgrade"),
+        lock_marker=lock_marker,
+        data_dir_env="TF_DATA_DIR",
+        unlock=_forget_providers,
+    )
+
+
+OPENTOFU = _terraform("tofu", 'provider "registry.opentofu.org/')
+TERRAFORM = _terraform("terraform")
+# OpenTofu first: it is the one with a marker, and Terraform takes any other lock file.
+_LOCKERS = (UV, NPM, OPENTOFU, TERRAFORM)
+# The dependency types whose versions a Terraform lock file records.
+_PROVIDER_TYPES = frozenset({"required_provider", "provider"})
 
 
 def can_move_in_lock(update: Update) -> bool:
     """Say whether a lock file update can be made here: a package manager moves it, not an edit."""
     lock_file = lock_file_of(update)
     if lock_file is None or not update.new_version:
+        return False
+    locker = _locker_for(PurePosixPath(update.package_file).name)
+    if locker is None or locker.pin is None:
         return False
     # An alias needs "name@npm:package@version". Without it npm installs another package by name.
     if update.manager == NPM.manager and update.package_name not in {None, update.dep_name}:
@@ -108,13 +183,15 @@ def refresh(
     package_files: Sequence[str],
     lock_updates: Sequence[Update] = (),
     *,
+    moved: Sequence[Update] = (),
     tracked: Callable[[str], bool] = lambda _path: True,
 ) -> tuple[str, ...]:
     """
     Refresh the lock file of every edited manifest that has one beside it, and *tracked* accepts.
 
     Each of *lock_updates*, which ``can_move_in_lock`` accepted, is moved to its new version in the
-    lock file of its own manifest.
+    lock file of its own manifest. *moved* are the group's edits: a lock file that keeps a version
+    the edit no longer allows (Terraform's) forgets them before it is refreshed.
 
     Returns the lock files whose content changed, as repository-relative paths, so the caller can
     commit them together with the manifest. When one of them fails, every lock file is put back as
@@ -126,7 +203,11 @@ def refresh(
         root,
         targets,
         lambda locker, directory: _relock(
-            root, locker, directory, _specs(locker, directory, lock_updates)
+            root,
+            locker,
+            directory,
+            _specs(locker, directory, lock_updates),
+            _forgotten(locker, directory, moved),
         ),
     )
 
@@ -190,6 +271,10 @@ def _each(
 def _upgrade(root: Path, locker: Locker, directory: str) -> None:
     """Run the package manager's upgrade in one directory, keeping its manifest as it was."""
     _require_program(locker, directory)
+    if locker.patterns:
+        # Many manifests, and the upgrade writes none of them.
+        _run(root, locker, directory, argv=locker.upgrade)
+        return
     manifest = root / directory / locker.manifest
     original = manifest.read_bytes()
     try:
@@ -200,9 +285,8 @@ def _upgrade(root: Path, locker: Locker, directory: str) -> None:
 
 def _require_lock_files(targets: Sequence[_Target], lock_updates: Sequence[Update]) -> None:
     """Raise for a lock file update whose lock file is not on disk: there is nothing to move."""
-    manifests = {_joined(directory, locker.manifest) for locker, directory, _ in targets}
     for update in lock_updates:
-        if update.package_file not in manifests:
+        if not any(_beside(locker, directory, update) for locker, directory, _ in targets):
             msg = (
                 f"{update.dep_name}: the report has a lock file update for {update.package_file}, "
                 "but there is no lock file beside it."
@@ -221,21 +305,48 @@ def _targets(root: Path, package_files: Sequence[str]) -> list[_Target]:
         locker = _locker_for(path.name)
         if locker is None:
             continue
-        directory = "" if path.parent == PurePosixPath(".") else str(path.parent)
+        directory = _directory(package_file)
         lock_file = _joined(directory, locker.lock_file)
         if lock_file not in found and (root / lock_file).exists():
-            found[lock_file] = (locker, directory, lock_file)
+            found[lock_file] = (_owner(root / lock_file, path.name), directory, lock_file)
     return list(found.values())
+
+
+def _owner(lock_file: Path, manifest: str) -> Locker:
+    """Return the tool whose lock file this is, among those that read the manifest."""
+    text = lock_file.read_text(encoding="utf-8", errors="replace")
+    readers = [locker for locker in _LOCKERS if locker.reads(manifest)]
+    marked = (one for one in readers if one.lock_marker and one.lock_marker in text)
+    return next(marked, readers[-1])
 
 
 def _specs(locker: Locker, directory: str, lock_updates: Sequence[Update]) -> list[str]:
     """Return the arguments that pin each lock file update of the manifest in *directory*."""
-    manifest = _joined(directory, locker.manifest)
+    pin = locker.pin
+    if pin is None:
+        return []  # can_move_in_lock held them all
     return [
-        *locker.pin(_package(locker, update), str(update.new_version))
+        *pin(_package(locker, update), str(update.new_version))
         for update in lock_updates
-        if update.package_file == manifest
+        if _beside(locker, directory, update)
     ]
+
+
+def _forgotten(locker: Locker, directory: str, moved: Sequence[Update]) -> list[str]:
+    """Return the providers of *directory* whose edit leaves the lock file's version behind."""
+    return [
+        update.package_name or update.dep_name
+        for update in moved
+        if update.manager == locker.manager
+        and update.dep_type in _PROVIDER_TYPES
+        and _beside(locker, directory, update)
+    ]
+
+
+def _beside(locker: Locker, directory: str, update: Update) -> bool:
+    """Say whether the update's package file is one of *locker*'s manifests in *directory*."""
+    path = PurePosixPath(update.package_file)
+    return _directory(update.package_file) == directory and locker.reads(path.name)
 
 
 def _package(locker: Locker, update: Update) -> str:
@@ -245,14 +356,26 @@ def _package(locker: Locker, update: Update) -> str:
     return update.dep_name
 
 
-def _relock(root: Path, locker: Locker, directory: str, specs: Sequence[str] = ()) -> None:
+def _relock(
+    root: Path,
+    locker: Locker,
+    directory: str,
+    specs: Sequence[str] = (),
+    forgotten: Sequence[str] = (),
+) -> None:
     """
     Run the package manager in one directory to refresh its lock file.
 
     With *specs*, the manager locks each of them. One that also rewrote the manifest has it put back
-    and runs once more, so the lock file matches the manifest again.
+    and runs once more, so the lock file matches the manifest again. The *forgotten* packages are
+    dropped from the lock file first.
     """
     _require_program(locker, directory)
+    if forgotten:
+        lock_file = root / directory / locker.lock_file
+        lock_file.write_text(
+            locker.unlock(lock_file.read_text(encoding="utf-8"), forgotten), encoding="utf-8"
+        )
     if not locker.rewrites_manifest:
         _run(root, locker, directory, specs)
         return
@@ -287,13 +410,16 @@ def _run(
 ) -> None:
     """Run the package manager once, raising with what it said when it fails."""
     command = [*(argv or locker.argv), *specs]
-    completed = subprocess.run(  # noqa: S603  # nosec B603 B607  # argv from _LOCKERS, no shell
-        command,
-        cwd=root / directory,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {**os.environ, locker.data_dir_env: scratch} if locker.data_dir_env else None
+        completed = subprocess.run(  # noqa: S603  # nosec B603 B607  # argv from _LOCKERS, no shell
+            command,
+            cwd=root / directory,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
         msg = f"{' '.join(command[:2])} failed in {directory or '.'}:\n{detail}"
@@ -302,7 +428,13 @@ def _run(
 
 def _locker_for(manifest: str) -> Locker | None:
     """Return the package manager that reads a manifest of this file name, if this tool has one."""
-    return next((one for one in _LOCKERS if one.manifest == manifest), None)
+    return next((one for one in _LOCKERS if one.reads(manifest)), None)
+
+
+def _directory(package_file: str) -> str:
+    """Return the directory of a repository-relative path, empty at the repository root."""
+    parent = PurePosixPath(package_file).parent
+    return "" if parent == PurePosixPath(".") else str(parent)
 
 
 def _joined(directory: str, name: str) -> str:

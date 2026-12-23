@@ -622,6 +622,28 @@ def test_refreshes_the_lock_file_beside_an_edited_manifest(
     assert files == ["pyproject.toml", "uv.lock"]
 
 
+def test_refresh_hears_which_dependencies_the_group_edited(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Terraform lock file has to forget the providers whose constraint the group raised."""
+    with_manifest(repo)
+    heard: list[object] = []
+
+    def refresh(
+        root: Path, package_files: Sequence[str], *_args: object, **kwargs: object
+    ) -> tuple[str, ...]:
+        heard.append(kwargs.get("moved"))
+        return relocks(root, package_files)
+
+    monkeypatch.setattr(main_module, "refresh", refresh)
+    update = manifest_update()
+    given_report(monkeypatch, update)
+    assert run_cli(str(repo)) == 0
+
+    assert heard == [[update]]
+
+
 def test_a_group_that_does_not_lock_is_undone_and_held_back(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,

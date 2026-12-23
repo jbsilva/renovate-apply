@@ -52,9 +52,8 @@ the new version or digest in it. That pair is Renovate's own auto-replace, hande
   Dockerfiles, GitHub Actions SHA pins with their version comment, pre-commit and prek hook revs,
   versions matched by a custom regex manager, and the rest
 - One commit per Renovate branch, so a grouped pull request and a local run produce the same commits
-- Refreshes `uv.lock` after an edit to `pyproject.toml`, and `package-lock.json` after an edit to
-  `package.json`, and commits each manifest with its lock file, the way Renovate's own pull request
-  carries them
+- Refreshes `uv.lock`, `package-lock.json` and `.terraform.lock.hcl` after an edit to the file they
+  lock, and commits the two together, the way Renovate's own pull request carries them
 - Reads your repository's Renovate configuration by running Renovate itself, so grouping, holds,
   package rules and versioning schemes all apply without being restated here
 - Holds every major back until you ask for it
@@ -173,9 +172,9 @@ reason:
 - **An update that `packageRules` turns off is applied.** For example, a rule with
   `matchUpdateTypes: ["digest"]` and `enabled: false` stops Renovate from opening a branch. The
   report still lists the update with no sign that it is off. Name the dependency in `--skip`.
-- **Lock files: uv and npm only.** A `pyproject.toml` with a `uv.lock` beside it, and a
-  `package.json` with a `package-lock.json` beside it, are relocked and committed together. Any
-  other lock file, such as `yarn.lock` or `pnpm-lock.yaml`, is left untouched, so run its update
+- **Lock files: uv, npm, Terraform and OpenTofu only.** `uv.lock`, `package-lock.json` and
+  `.terraform.lock.hcl` are refreshed and committed with the file they lock, if it is beside them.
+  Any other lock file, such as `yarn.lock` or `pnpm-lock.yaml`, is left untouched, so run its update
   yourself.
 - **Renovate's lock file maintenance runs only with `--lock-maintenance`.** That branch carries no
   dependency updates, so the report does not say whether your configuration turns it on.
