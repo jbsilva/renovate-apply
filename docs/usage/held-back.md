@@ -124,6 +124,10 @@ If nothing in the group locks, the group is undone: every file it edited is put 
 lock file included. An update that does not lock does not fail the run. Run it again when the
 dependency that blocks the update releases a version that allows it.
 
+A version that the package manager cannot use for another reason counts as an update that does not
+lock: a `.python-version` that `requires-python` excludes, or an npm version that `min-release-age`
+refuses.
+
 Each try is one run of the package manager, or two for npm. One conflict in a group of ten updates
 takes about eight tries.
 

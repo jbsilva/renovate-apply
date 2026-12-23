@@ -47,8 +47,11 @@ class Locker:
 
     lock_file: str
     argv: tuple[str, ...]
-    no_solution: str
+    no_solution: tuple[str, ...]
     """What the tool prints when no versions satisfy the manifest, as opposed to failing to run."""
+
+    inputs: tuple[str, ...] = ()
+    """The other files beside the manifest that decide whether it locks."""
 
     checks_twice: bool = False
     """Whether a conflict only fails a second run, which reads the lock file the first one wrote."""
@@ -86,14 +89,19 @@ class Locker:
         """Say whether a file of this name is one of the manifests this tool locks."""
         if self.patterns:
             return any(fnmatchcase(name, pattern) for pattern in self.patterns)
-        return name == self.manifest
+        return name in {self.manifest, *self.inputs}
 
 
 UV = Locker(
     manifest="pyproject.toml",
     lock_file="uv.lock",
     argv=("uv", "lock"),
-    no_solution="No solution found",
+    no_solution=(
+        "No solution found",
+        "No interpreter found",
+        "incompatible with the project's Python requirement",
+    ),
+    inputs=(".python-version",),
     manager="pep621",
     pin=lambda name, version: ("--upgrade-package", f"{name}=={version}"),
     upgrade=("uv", "lock", "--upgrade"),
@@ -104,7 +112,8 @@ NPM = Locker(
     # Only the lock file is written: no node_modules, no install scripts, no audit or funding calls.
     argv=("npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"),
     # The error code: npm also warns "ERESOLVE overriding" on runs that fail for other reasons.
-    no_solution="code ERESOLVE",
+    # ETARGET is a version that does not exist, or that min-release-age refuses.
+    no_solution=("code ERESOLVE", "code ETARGET"),
     # npm only warns about a peer conflict that an edit brings in, and npm ci then refuses it.
     checks_twice=True,
     manager="npm",
@@ -144,7 +153,7 @@ def _terraform(program: str, lock_marker: str = "") -> Locker:
         patterns=("*.tf", "*.tofu"),
         lock_file=".terraform.lock.hcl",
         argv=init,
-        no_solution="no available releases match",
+        no_solution=("no available releases match",),
         manager="terraform",
         upgrade=(*init, "-upgrade"),
         lock_marker=lock_marker,
@@ -440,7 +449,8 @@ def _run(
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
         msg = f"{' '.join(command[:2])} failed in {directory or '.'}:\n{detail}"
-        raise (NoSolutionError if locker.no_solution in detail else LockError)(msg)
+        unsolved = any(text in detail for text in locker.no_solution)
+        raise (NoSolutionError if unsolved else LockError)(msg)
 
 
 def _locker_for(manifest: str) -> Locker | None:

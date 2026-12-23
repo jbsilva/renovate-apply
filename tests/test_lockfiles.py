@@ -17,6 +17,7 @@ from renovate_apply.lockfiles import (
     maintain,
     maintenance_targets,
     refresh,
+    refreshed_with,
 )
 
 
@@ -298,11 +299,11 @@ def test_refresh_fails_an_npm_run_that_only_warned_about_eresolve(
         subprocess,
         "run",
         lambda argv, **_kwargs: subprocess.CompletedProcess(
-            argv, 1, "", "npm warn ERESOLVE overriding peer dependency\nnpm error code ETARGET"
+            argv, 1, "", "npm warn ERESOLVE overriding peer dependency\nnpm error code E503"
         ),
     )
 
-    with pytest.raises(LockError, match="ETARGET") as raised:
+    with pytest.raises(LockError, match="E503") as raised:
         refresh(tmp_path, ["package.json"])
     assert not isinstance(raised.value, NoSolutionError)
 
@@ -659,3 +660,39 @@ def test_maintain_upgrades_every_provider_and_keeps_the_configuration(
     assert init.argv[-1] == "-upgrade"
     assert lock.read_text(encoding="utf-8").endswith("relocked\n")
     assert (tmp_path / "infra" / "versions.tf").read_text(encoding="utf-8") == "terraform {}\n"
+
+
+@pytest.mark.parametrize(
+    ("said", "unsolved"),
+    [
+        ("npm error code ETARGET", True),
+        ("error: No interpreter found for Python 3.99", True),
+        ("which is incompatible with the project's Python requirement: `==3.13.*`", True),
+        ("error: Failed to build `x==2`", False),
+    ],
+)
+def test_refresh_tells_a_version_that_cannot_be_used_from_a_run_that_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    said: str,
+    *,
+    unsolved: bool,
+) -> None:
+    """Only the first kind is held back; the other fails the run."""
+    manifest = "package.json" if "npm" in said else "pyproject.toml"
+    (tmp_path / manifest).write_text("{}\n", encoding="utf-8")
+    lock_file = "package-lock.json" if "npm" in said else "uv.lock"
+    (tmp_path / lock_file).write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", said)
+    )
+    with pytest.raises(LockError) as raised:
+        refresh(tmp_path, [manifest])
+    assert isinstance(raised.value, NoSolutionError) is unsolved
+
+
+def test_refreshed_with_finds_the_lock_file_that_a_python_version_decides(tmp_path: Path) -> None:
+    """Uv reads .python-version when it locks."""
+    (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+    assert refreshed_with(tmp_path, [".python-version"]) == ("uv.lock",)
