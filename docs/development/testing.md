@@ -9,8 +9,8 @@ uv run pytest                 # the full suite
 uv run pytest -k test_name    # one test
 ```
 
-The suite runs in about two seconds. It targets 90%+ coverage, so a new code path usually needs a
-new test with it.
+The suite takes seconds. It targets 90%+ coverage, so a new code path usually needs a new test with
+it.
 
 ## Two rules
 
@@ -24,18 +24,22 @@ real one has, and the tests swap them in for the scan.
 
 ## What is where
 
-| File                | Covers                                                    |
-| ------------------- | --------------------------------------------------------- |
-| `helpers.py`        | Builders: sample files, updates, and reports.             |
-| `conftest.py`       | Fixtures: the isolated git env and a test repository.     |
-| `test_main.py`      | The command end to end, over a real repository.           |
-| `test_replace.py`   | Templates and placing the edit.                           |
-| `test_report.py`    | Reading the report, holds, grouping.                      |
-| `test_scan.py`      | Which command runs, which token, what a failure says.     |
-| `test_files.py`     | Reading and writing package files.                        |
-| `test_git.py`       | The clean check, staging, commits, hooks.                 |
-| `test_lockfiles.py` | Finding and refreshing `uv.lock` and `package-lock.json`. |
-| `test_messages.py`  | Commit subjects and bodies.                               |
+| File                 | Covers                                                |
+| -------------------- | ----------------------------------------------------- |
+| `helpers.py`         | Builders: sample files, updates, and reports.         |
+| `conftest.py`        | Fixtures: the isolated git env and a test repository. |
+| `test_main.py`       | The command end to end, over a real repository.       |
+| `test_performing.py` | What a run promises, over many random projects.       |
+| `test_solving.py`    | The search for the updates that lock.                 |
+| `test_replace.py`    | Templates and making the edit.                        |
+| `test_placing.py`    | Which copy of a bare version is the dependency's.     |
+| `test_report.py`     | Reading the report, holds, grouping.                  |
+| `test_scan.py`       | Which command runs, which token, what a failure says. |
+| `test_files.py`      | Reading and writing package files.                    |
+| `test_git.py`        | The clean check, staging, commits, hooks.             |
+| `test_lockfiles.py`  | Finding and refreshing the lock files.                |
+| `test_messages.py`   | Commit subjects and bodies.                           |
+| `test_programs.py`   | How other programs are started and read.              |
 
 ## Settings that matter
 

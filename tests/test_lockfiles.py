@@ -8,11 +8,8 @@ from helpers import npm_lock_update, provider_update
 
 from renovate_apply import programs
 from renovate_apply.errors import LockError, NoSolutionError
+from renovate_apply.lockers import NPM, OPENTOFU, TERRAFORM, UV
 from renovate_apply.lockfiles import (
-    NPM,
-    OPENTOFU,
-    TERRAFORM,
-    UV,
     can_move_in_lock,
     decided_by,
     maintain,

@@ -1,16 +1,10 @@
 """
-Apply the groups of a run: make the edits, refresh the lock files, commit, and go on.
+Apply one group: make its edits, refresh the lock files, commit.
 
-A run applies everything it can. An update that cannot be applied leaves its group, and the rest of
-the group goes in. What did not lock is tried again once the other groups are in the tree.
+An update that cannot be applied leaves its group, and the rest of the group goes in.
 """
 
-from dataclasses import dataclass, field, replace
-from enum import Enum
-lazy from collections.abc import Iterable, Mapping, Sequence
-lazy from pathlib import Path
-
-from rich.console import Console
+lazy from collections.abc import Sequence
 
 from renovate_apply.errors import (
     GitError,
@@ -23,278 +17,18 @@ from renovate_apply.files import apply_group, restore, snapshot
 from renovate_apply.git import commit, stage
 from renovate_apply.lockfiles import decided_by, refresh, refreshed_with
 from renovate_apply.messages import body, message
-from renovate_apply.models import Held
-from renovate_apply.report import (
-    HELD_NO_SOLUTION,
-    gather,
-    group,
-    held_collision,
-    held_rebased,
-)
+from renovate_apply.report import HELD_NO_SOLUTION, gather, held_rebased
+from renovate_apply.run import Mode, err, ids, out
 from renovate_apply.solving import Solution, parts_of, solve
-lazy from renovate_apply.models import Group, Update
+lazy from renovate_apply.models import Group
+lazy from renovate_apply.run import Outcome, Run
 lazy from renovate_apply.solving import Part
-
-
-# markup off because an image tag or a version can hold square brackets, and rich would read those
-# as style tags. soft_wrap off-loads wrapping to the terminal, so a long path or a long error stays
-# one line and can be copied out of the scrollback whole.
-out = Console(markup=False, highlight=False, soft_wrap=True)
-err = Console(markup=False, highlight=False, soft_wrap=True, stderr=True)
 
 
 NOTHING_LEFT = "no file changed, so there is nothing to commit"
 
 
-class Mode(Enum):
-    """How far each group goes once its edits are computed; each value is the run's last line."""
-
-    DRY_RUN = "Nothing was written."
-    WRITE = "Written, not committed. `git diff` to read it."
-    STAGE = "Staged, not committed. `git diff --cached` to read it."
-    COMMIT = "Committed. Nothing is pushed."
-
-
-@dataclass(frozen=True, slots=True)
-class Run:
-    """What every group of one run shares."""
-
-    root: Path
-    prefix: str
-    mode: Mode
-    lock: bool
-    lock_files: tuple[str, ...]
-    """Every lock file that git tracks and this tool can refresh."""
-
-    drafts: dict[str, str] | None
-    """The texts a dry run would have written so far, by package file; None when it writes."""
-
-
-@dataclass(slots=True)
-class Outcome:
-    """What became of the groups of one run."""
-
-    applied: int = 0
-    waiting: list[Held] = field(default_factory=list)
-    """The updates that did not lock, and the ones rebased onto an update that was not applied."""
-
-    overtaken: list[Held] = field(default_factory=list)
-    """The updates that did not lock, and that a later step of the same line went past."""
-
-    lost: list[Update] = field(default_factory=list)
-    """The updates that failed."""
-
-    unusable: list[Update] = field(default_factory=list)
-    """The failed updates that the package manager could not process: a later step may do better."""
-
-    explained: set[tuple[str, str, str]] = field(default_factory=set)
-    """The updates that did not lock and whose reason was printed."""
-
-    fruitless: dict[frozenset[int], tuple[Group, Mapping[str, bytes]]] = field(default_factory=dict)
-    """
-    What the files held when these updates were left, and none of them could be added.
-
-    The group is kept because its updates are known by id, which a freed object gives to another.
-    """
-
-    stopped: bool = False
-    """Whether git failed, which stops the run."""
-
-    @property
-    def held(self) -> list[Held]:
-        """Return every update held back, with its reason."""
-        return [*self.waiting, *self.overtaken]
-
-    @property
-    def failed(self) -> int:
-        """Return how many of Renovate's branches have an update that failed."""
-        return len({update.branch_name for update in self.lost})
-
-    def remember(self, one: Group, files: Mapping[str, bytes]) -> None:
-        """Note that no update of *one* could be added to what *files* hold."""
-        self.fruitless[_ids(one.updates)] = one, files
-
-    def left_on(self, one: Group) -> Mapping[str, bytes] | None:
-        """Return what the files held when no update of *one* could be added, if it was tried."""
-        known = self.fruitless.get(_ids(one.updates))
-        return None if known is None else known[1]
-
-    def fail(self, updates: Iterable[Update]) -> None:
-        """Count *updates* as failed."""
-        self.lost += updates
-
-    def wait(self, updates: Iterable[Update], reason: str) -> None:
-        """Hold *updates* back, to be tried again at the end of the run."""
-        self.waiting += [Held(update, reason) for update in updates]
-
-    def take(self, updates: Iterable[Update]) -> None:
-        """Take *updates* off the waiting list, to try them."""
-        mine = _ids(updates)
-        self.waiting = [held for held in self.waiting if id(held.update) not in mine]
-
-    def missing(self, part: Part) -> Update | None:
-        """Return an update that *part* is rebased onto and that is not in the tree, if any."""
-        absent = _ids([*self.lost, *(held.update for held in self.held)])
-        return next((update.onto for update in part if id(update.onto) in absent), None)
-
-    def unsolved(self) -> list[Update]:
-        """Return the waiting updates that did not lock, without the ones waiting for another."""
-        return [held.update for held in self.waiting if held.reason == HELD_NO_SOLUTION]
-
-
-def perform(run: Run, groups: list[Group]) -> Outcome:
-    """
-    Apply each group in turn, as far as the run's mode says, and return what came of it.
-
-    An update that cannot be applied is reported and passed over. The rest of its group and the
-    groups after it are still applied: losing the whole run to one stale dependency helps nobody.
-
-    A git failure is the exception: it leaves that group staged, and the next commit would take it
-    in under another message. The run stops there, and the groups not tried count as failed.
-    """
-    outcome = Outcome()
-    for index, one in enumerate(groups):
-        _attempt(run, one, outcome)
-        if outcome.stopped:
-            _stop(groups[index + 1 :], outcome)
-            return outcome
-    _retry(run, outcome)
-    return outcome
-
-
-def _stop(rest: list[Group], outcome: Outcome) -> None:
-    """Say that the run stops before *rest*, and count them as failed."""
-    if rest:
-        err.print(f"renovate-apply: the run stops here. Groups not tried: {len(rest)}", style="red")
-    outcome.fail(*one.updates for one in rest)
-
-
-def _retry(run: Run, outcome: Outcome) -> None:
-    """
-    Try the updates that did not lock again, now that the other groups are in the tree.
-
-    An update can need one from another branch: a plugin that allows the new major of its host, say.
-    Each branch is tried on its own first, to stay one commit. What still does not lock is then
-    tried across branches, because two updates can need each other, and last without the step before
-    it on the same line.
-    """
-    moved = True
-    while moved and outcome.waiting and not outcome.stopped:
-        before = outcome.applied
-        for one in group([held.update for held in outcome.waiting]):
-            _try_again(run, one, outcome)
-        unsolved = outcome.unsolved()
-        if outcome.applied == before and len({one.branch_name for one in unsolved}) > 1:
-            _try_again(run, gather(unsolved), outcome)
-        if outcome.applied == before:
-            _step_over(run, outcome)
-        moved = outcome.applied > before
-
-
-def _try_again(run: Run, one: Group, outcome: Outcome) -> None:
-    """Take a waiting group off the list and try it; what still cannot be applied goes back on."""
-    if not outcome.stopped:
-        outcome.take(one.updates)
-        _attempt(run, one, outcome)
-
-
-def _step_over(run: Run, outcome: Outcome) -> None:
-    """
-    Try a later step of a line from what the line holds, when the steps before it did not lock.
-
-    The furthest step is tried first, and the first one that locks leaves the others behind. Each
-    branch is tried on its own, then together with what waits on the other branches.
-    """
-    branches = group([held.update for held in outcome.waiting])
-    for joint in (False, True):
-        for one in reversed(branches):
-            before = outcome.applied
-            # The try before this one can have failed some of them for good.
-            waiting = _ids(held.update for held in outcome.waiting)
-            mine = [update for update in one.updates if id(update) in waiting]
-            steps, skipped = _steps(mine, outcome, joint=joint)
-            if skipped and not outcome.stopped:
-                _try_steps(run, steps, skipped, outcome)
-            if outcome.applied > before:
-                return
-
-
-def _steps(
-    updates: Sequence[Update], outcome: Outcome, *, joint: bool
-) -> tuple[list[tuple[Update, Update]], list[Update]]:
-    """
-    Return each of *updates* with how it reads without the steps before it, and those steps.
-
-    When *joint*, the furthest step of every other line that waits is added.
-    """
-    past = [*(held.update for held in outcome.waiting), *outcome.unusable]
-    skipped: list[Update] = []
-    steps = [(update, _without(update, past, skipped)) for update in updates]
-    if joint:
-        lines = {_line(update) for update in updates}
-        others = [held.update for held in outcome.waiting if _line(held.update) not in lines]
-        more: list[Update] = []
-        read = [(update, _without(update, past, more)) for update in others]
-        steps += [(update, step) for update, step in read if id(update) not in _ids(more)]
-        skipped += more
-    return steps, skipped
-
-
-def _try_steps(
-    run: Run,
-    steps: list[tuple[Update, Update]],
-    skipped: list[Update],
-    outcome: Outcome,
-) -> None:
-    """Try *steps*, then put what was not applied back as the update it was."""
-    mine = {id(held.update): held for held in outcome.waiting}
-    outcome.take(update for update, _ in steps)
-    _attempt(run, gather([step for _, step in steps]), outcome)
-    left = _ids(held.update for held in outcome.waiting)
-    lost = _ids(outcome.lost)
-    original = {id(step): update for update, step in steps}
-    outcome.lost = [original.get(id(one), one) for one in outcome.lost]
-    outcome.unusable = [original.get(id(one), one) for one in outcome.unusable]
-    for update, step in steps:
-        if id(step) in left:
-            # Back to waiting for the step before it, which may still be applied.
-            outcome.take([step])
-            outcome.waiting.append(mine[id(update)])
-        elif id(step) not in lost:
-            past = [one for one in skipped if _line(one) == _line(step) and id(one) in mine]
-            outcome.take(past)
-            outcome.overtaken += [Held(one, held_collision(step)) for one in _each_once(past)]
-
-
-def _without(update: Update, past: Sequence[Update], skipped: list[Update]) -> Update:
-    """
-    Return *update* as it reads without the steps before it that are in *past*.
-
-    The steps left out are added to *skipped*. A step that another manager writes is not left out:
-    its text is not the text this manager looks for.
-    """
-    while (
-        (onto := update.onto) is not None
-        and id(onto) in _ids(past)
-        and _line(onto) == _line(update)
-    ):
-        skipped.append(onto)
-        update = replace(
-            update,
-            current_value=onto.current_value,
-            current_digest=onto.current_digest,
-            replace_string=onto.replace_string,
-            onto=onto.onto,
-        )
-    return update
-
-
-def _line(update: Update) -> tuple[object, ...]:
-    """Return which line of a file this is a step of, as one manager found it."""
-    return update.manager, update.package_file, update.dep_name, update.dep_index
-
-
-def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
+def attempt(run: Run, one: Group, outcome: Outcome) -> None:
     """
     Apply as much of one group as can be applied, and add what came of it to *outcome*.
 
@@ -332,7 +66,7 @@ def _attempt(run: Run, one: Group, outcome: Outcome) -> None:
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         outcome.stopped = isinstance(error, GitError)
-        lost = _ids(held.update for held in outcome.waiting) | _ids(outcome.lost)
+        lost = ids(held.update for held in outcome.waiting) | ids(outcome.lost)
         outcome.fail(update for update in ready.updates if id(update) not in lost)
     else:
         outcome.applied += changed
@@ -486,18 +220,8 @@ def _lock_files(run: Run, package_files: Sequence[str]) -> tuple[str, ...]:
 
 def _only(one: Group, parts: Sequence[Part]) -> Group:
     """Return the group of *parts*, in the order *one* has their updates."""
-    chosen = _ids(*part for part in parts)
+    chosen = ids(*part for part in parts)
     return gather([update for update in one.updates if id(update) in chosen])
-
-
-def _each_once(updates: Iterable[Update]) -> list[Update]:
-    """Return *updates* without repeats of the same one, in order."""
-    return list({id(update): update for update in updates}.values())
-
-
-def _ids(updates: Iterable[Update]) -> frozenset[int]:
-    """Return which updates these are: two lines can hold equal ones."""
-    return frozenset(map(id, updates))
 
 
 def _perform_group(run: Run, one: Group) -> bool:

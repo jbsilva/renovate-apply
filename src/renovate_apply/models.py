@@ -7,8 +7,9 @@ after ``report`` has to know the report's shape.
 """
 
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 lazy from collections.abc import Mapping
+
+from renovate_apply.paths import directory_of
 
 
 BRANCH_PREFIX = "renovate/"
@@ -144,8 +145,7 @@ class Update:
     @property
     def directory(self) -> str:
         """Return the directory of the package file, empty for a file at the repository root."""
-        parent = PurePosixPath(self.package_file).parent
-        return "" if parent == PurePosixPath(".") else str(parent)
+        return directory_of(self.package_file)
 
     def describe(self) -> str:
         """Return the one-line "what moved" text used in commit bodies and in the terminal."""

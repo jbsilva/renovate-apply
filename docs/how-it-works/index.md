@@ -15,18 +15,22 @@ flowchart LR
 
 Each step lives in its own module, so a change in Renovate's output breaks one place and not three.
 
-| Module         | What it does                                                                 |
-| -------------- | ---------------------------------------------------------------------------- |
-| `scan.py`      | Runs Renovate and hands back the parsed report.                              |
-| `report.py`    | Flattens the report into `Update` objects, holds some back, groups the rest. |
-| `applying.py`  | Applies each group, and tries again what did not lock.                       |
-| `replace.py`   | Turns one update into one text replacement.                                  |
-| `files.py`     | Reads and writes the package files.                                          |
-| `lockfiles.py` | Refreshes the lock files that an edit decides.                               |
-| `solving.py`   | Finds the updates of a group that lock, when the group as a whole does not.  |
-| `messages.py`  | Writes the commit subject and body.                                          |
-| `git.py`       | Checks the tree is clean, stages, commits.                                   |
-| `programs.py`  | Runs every other program: git, gh, Renovate and the package managers.        |
+| Module           | What it does                                                                 |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `scan.py`        | Runs Renovate and hands back the parsed report.                              |
+| `report.py`      | Flattens the report into `Update` objects, holds some back, groups the rest. |
+| `performing.py`  | Takes the groups in turn, and tries again what did not lock.                 |
+| `applying.py`    | Applies one group: the edits, the lock files, the commit.                    |
+| `solving.py`     | Finds the updates of a group that lock, when the group as a whole does not.  |
+| `replace.py`     | Turns one update into one text replacement.                                  |
+| `placing.py`     | Finds which copy of a bare version belongs to the dependency.                |
+| `files.py`       | Reads and writes the package files.                                          |
+| `lockers.py`     | Says what each package manager reads, runs and prints.                       |
+| `lockfiles.py`   | Refreshes the lock files that an edit decides.                               |
+| `maintenance.py` | Upgrades every lock file, with `--lock-maintenance`.                         |
+| `messages.py`    | Writes the commit subject and body.                                          |
+| `git.py`         | Checks the tree is clean, stages, commits.                                   |
+| `programs.py`    | Starts every other program: git, gh, Renovate and the package managers.      |
 
 ## The short version
 

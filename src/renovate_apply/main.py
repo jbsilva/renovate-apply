@@ -14,29 +14,21 @@ Nothing is pushed and nothing is deployed. Read the diff, then push.
 """
 
 import sys
-from enum import Enum
-from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from cyclopts import App, Parameter
 
 from renovate_apply import __version__
-from renovate_apply.applying import Mode, Run, err, out, perform
 from renovate_apply.config import repository_defaults
 from renovate_apply.errors import RenovateApplyError
 from renovate_apply.files import repeats_of
-from renovate_apply.git import (
-    commit,
-    is_tracked,
-    require_clean,
-    require_repository,
-    stage,
-    tracked_named,
-)
-from renovate_apply.lockfiles import lock_file_names, maintain, maintenance_targets
+from renovate_apply.git import require_clean, require_repository, tracked_named
+from renovate_apply.lockers import lock_file_names
+from renovate_apply.maintenance import Maintenance, maintain_lock_files
 from renovate_apply.messages import DEFAULT_PREFIX
 from renovate_apply.models import Held
+from renovate_apply.performing import perform
 from renovate_apply.report import (
     chain_branches,
     group,
@@ -48,6 +40,7 @@ from renovate_apply.report import (
     split,
     split_collisions,
 )
+from renovate_apply.run import Mode, Run, err, out
 from renovate_apply.scan import scan
 lazy from renovate_apply.models import Group
 
@@ -123,7 +116,7 @@ def apply_updates(  # noqa: PLR0913 - every argument is one switch of a single f
     root = directory.resolve()
     mode = _mode(dry_run=dry_run, commit_each=commit_each, stage_each=stage_each)
     try:
-        groups, held, found = _plan(
+        plan = _plan(
             root,
             major=major,
             lock=lock,
@@ -132,20 +125,19 @@ def apply_updates(  # noqa: PLR0913 - every argument is one switch of a single f
             renovate_version=renovate_version,
             token=token,
         )
-        lock_files = tracked_named(root, lock_file_names()) if lock else ()
     except RenovateApplyError as error:
         err.print(f"renovate-apply: {error}", style="red")
         raise SystemExit(1) from error
     drafts: dict[str, str] | None = {} if mode is Mode.DRY_RUN else None
-    run = Run(root, prefix, mode, lock=lock, lock_files=lock_files, drafts=drafts)
-    outcome = perform(run, groups)
-    total, failed, applied = len(groups), outcome.failed, outcome.applied
+    run = Run(root, prefix, mode, lock=lock, lock_files=plan.lock_files, drafts=drafts)
+    outcome = perform(run, plan.groups)
+    total, failed, applied = len(plan.groups), outcome.failed, outcome.applied
     if lock_maintenance and lock and not outcome.stopped:
-        result = _maintain(run, found)
-        total += result is not _Maintenance.NOTHING
-        applied += result is _Maintenance.APPLIED
-        failed += result is _Maintenance.FAILED
-    _report_held([*held, *outcome.held])
+        result = maintain_lock_files(run, plan.package_files)
+        total += result is not Maintenance.NOTHING
+        applied += result is Maintenance.APPLIED
+        failed += result is Maintenance.FAILED
+    _report_held([*plan.held, *outcome.held])
     _report_outcome(total=total, failed=failed, applied=applied, mode=mode)
     if failed:
         raise SystemExit(1)
@@ -160,6 +152,18 @@ def _mode(*, dry_run: bool, commit_each: bool, stage_each: bool) -> Mode:
     return Mode.COMMIT if commit_each else Mode.WRITE
 
 
+class _Plan(NamedTuple):
+    """What to do with what the scan found."""
+
+    groups: list[Group]
+    held: list[Held]
+    package_files: list[tuple[str, str]]
+    """Every package file Renovate found, after the manager that found it."""
+
+    lock_files: tuple[str, ...]
+    """Every lock file that git tracks and this run may refresh."""
+
+
 def _plan(  # noqa: PLR0913 - one argument per switch the command was given
     root: Path,
     *,
@@ -169,15 +173,12 @@ def _plan(  # noqa: PLR0913 - one argument per switch the command was given
     skip: list[str],
     renovate_version: str | None,
     token: str | None,
-) -> tuple[list[Group], list[Held], list[tuple[str, str]]]:
-    """
-    Check the working copy, run the scan, and return what to do with what came back.
-
-    Returns the groups to apply, the updates held back, and every package file with its manager.
-    """
+) -> _Plan:
+    """Check the working copy, run the scan, and return what to do with what came back."""
     require_repository(root)
     if committing:
         require_clean(root)
+    lock_files = tracked_named(root, lock_file_names()) if lock else ()
 
     err.print(f"renovate-apply: scanning {root} ...", style="dim")
     report = scan(root, version=renovate_version, token=token)
@@ -185,8 +186,9 @@ def _plan(  # noqa: PLR0913 - one argument per switch the command was given
         err.print(f"renovate-apply: renovate reported: {problem}", style="yellow")
 
     updates, collisions = split_collisions(read_updates(report))
-    tracked = partial(is_tracked, root)
-    to_apply, held = split(updates, with_major=major, skip=skip, lock=lock, tracked=tracked)
+    to_apply, held = split(
+        updates, with_major=major, skip=skip, lock=lock, tracked=lock_files.__contains__
+    )
     held += [Held(update, held_collision(first)) for update, first in collisions]
     repeats = repeats_of(root, to_apply)
     rebased, superseded, order = chain_branches(to_apply, repeats)
@@ -198,51 +200,7 @@ def _plan(  # noqa: PLR0913 - one argument per switch the command was given
         if first is not None and id(update) not in collided
     ]
     held += [Held(update, held_collision(first)) for update, first in superseded]
-    return group(rebased, order), held, package_files(report)
-
-
-class _Maintenance(Enum):
-    """What lock file maintenance came to."""
-
-    NOTHING = "no lock file to maintain"
-    UNCHANGED = "every lock file is up to date"
-    APPLIED = "applied"
-    FAILED = "failed"
-
-
-def _maintain(run: Run, found: list[tuple[str, str]]) -> _Maintenance:
-    """Run lock file maintenance as one more group, after the others, and say what came of it."""
-    subject = f"{run.prefix} lock file maintenance".strip()
-    tracked = partial(is_tracked, run.root)
-    targets = maintenance_targets(run.root, found, tracked=tracked)
-    if not targets:
-        return _Maintenance.NOTHING
-    if run.mode is Mode.DRY_RUN:
-        _announce_maintenance("would apply  ", subject, targets)
-        return _Maintenance.APPLIED
-    try:
-        changed = maintain(run.root, found, tracked=tracked)
-        if not changed:
-            _announce_maintenance("unchanged  ", subject, ())
-            out.print(f"    {_Maintenance.UNCHANGED.value}", style="yellow")
-            return _Maintenance.UNCHANGED
-        _announce_maintenance("applied  ", subject, changed)
-        if run.mode is Mode.STAGE:
-            stage(run.root, changed)
-        elif run.mode is Mode.COMMIT:
-            commit(run.root, changed, [subject])
-    except RenovateApplyError as error:
-        err.print(f"renovate-apply: lock file maintenance: {error}", style="red")
-        return _Maintenance.FAILED
-    return _Maintenance.APPLIED
-
-
-def _announce_maintenance(verb: str, subject: str, lock_files: tuple[str, ...]) -> None:
-    """Print what lock file maintenance did, one lock file per line."""
-    out.print(verb, style="dim", end="")
-    out.print(subject, style="bold")
-    for lock_file in lock_files:
-        out.print(f"    {lock_file}  upgraded", style="dim")
+    return _Plan(group(rebased, order), held, package_files(report), lock_files)
 
 
 def _report_held(held: list[Held]) -> None:

@@ -8,7 +8,6 @@ from helpers import git
 from renovate_apply.errors import GitError, WorkingCopyError
 from renovate_apply.git import (
     commit,
-    is_tracked,
     require_clean,
     require_repository,
     stage,
@@ -104,20 +103,13 @@ def test_commit_reports_a_file_git_cannot_stage(repo: Path) -> None:
         commit(repo, ["nothing/here.yaml"], ["deps: update nothing"])
 
 
-@pytest.mark.parametrize(
-    ("path", "tracked"),
-    [("stack/compose.yaml", True), ("notes.txt", False), ("missing.txt", False)],
-    ids=["committed", "untracked", "missing"],
-)
-def test_is_tracked_says_whether_git_tracks_a_path(
-    repo: Path,
-    *,
-    path: str,
-    tracked: bool,
-) -> None:
-    """Only a committed file is one a commit may carry a change to."""
-    (repo / "notes.txt").write_text("scratch\n", encoding="utf-8")
-    assert is_tracked(repo, path) is tracked
+def test_tracked_named_lists_only_what_git_tracks(repo: Path) -> None:
+    """Only a tracked file is one that a commit may carry a change to."""
+    for name in ("a/uv.lock", "b/uv.lock", "b/my-uv.lock"):
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text("version = 1\n", encoding="utf-8")
+    stage(repo, ["a/uv.lock", "b/my-uv.lock"])
+    assert tracked_named(repo, {"uv.lock"}) == ("a/uv.lock",)
 
 
 def test_stage_adds_only_the_files_it_was_given_and_commits_nothing(repo: Path) -> None:
@@ -145,7 +137,6 @@ def test_stage_reads_a_path_with_brackets_as_a_name_not_a_glob(repo: Path) -> No
     stage(repo, ["app/[id]/package.json"])
     staged = git(repo, "diff", "--cached", "--name-only").stdout.split()
     assert staged == ["app/[id]/package.json"]
-    assert not is_tracked(repo, "app/[i]/package.json")
 
 
 def test_commit_leaves_the_hooks_free_to_match_paths_by_glob(repo: Path) -> None:
@@ -166,8 +157,8 @@ def test_stage_reads_literal_paths_when_the_environment_turns_magic_off(
     """An exported GIT_LITERAL_PATHSPECS would make ":(literal)" part of the file name."""
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
     (repo / "stack" / "compose.yaml").write_text("image: x\n", encoding="utf-8")
-    assert is_tracked(repo, "stack/compose.yaml")
     stage(repo, ["stack/compose.yaml"])
+    assert git(repo, "diff", "--cached", "--name-only").stdout.split() == ["stack/compose.yaml"]
 
 
 def test_tracked_named_says_when_git_cannot_list_the_files(tmp_path: Path, git_env: None) -> None:

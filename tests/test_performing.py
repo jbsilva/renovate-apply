@@ -15,10 +15,11 @@ import pytest
 from helpers import npm_lock_update
 
 from renovate_apply import applying
-from renovate_apply.applying import Mode, Outcome, Run, perform
 from renovate_apply.errors import LockError, NoSolutionError
 from renovate_apply.models import Update
+from renovate_apply.performing import perform
 from renovate_apply.report import chain_branches, group
+from renovate_apply.run import Mode, Outcome, Run
 
 
 type Versions = dict[str, int]

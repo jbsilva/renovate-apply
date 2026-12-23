@@ -30,17 +30,26 @@ too.
 
 ```text
 src/renovate_apply/
-├── main.py        the CLI and the orchestration
-├── config.py      where per-repository defaults are read from
-├── scan.py        runs Renovate, returns the parsed report
-├── report.py      flattens the report, holds some back, groups the rest
-├── replace.py     turns one update into one text replacement
-├── files.py       reads and writes the package files
-├── lockfiles.py   refreshes uv.lock and package-lock.json
-├── messages.py    the commit subject and body
-├── git.py         clean check, staging, commit
-├── models.py      Update, Group, Held
-└── errors.py      the exception hierarchy
+├── main.py         the CLI, and the plan of a run
+├── config.py       where per-repository defaults are read from
+├── scan.py         runs Renovate, returns the parsed report
+├── report.py       flattens the report, holds some back, groups the rest
+├── performing.py   takes the groups in turn, then tries again what did not lock
+├── applying.py     applies one group: edits, lock files, commit
+├── solving.py      finds the updates of a group that lock
+├── run.py          the state of one run, and what became of each update
+├── replace.py      turns one update into one text replacement
+├── placing.py      finds which copy of a bare version is the dependency's
+├── files.py        reads and writes the package files
+├── lockers.py      what each package manager reads, runs and says
+├── lockfiles.py    refreshes the lock files that an edit decides
+├── maintenance.py  lock file maintenance
+├── messages.py     the commit subject and body
+├── git.py          clean check, staging, commit
+├── programs.py     starts every other program
+├── paths.py        the paths of the report
+├── models.py       Update, Group, Held
+└── errors.py       the exception hierarchy
 ```
 
 Each module owns one slice. `main.py` stays thin: it wires the others together and turns errors into

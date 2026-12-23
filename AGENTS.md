@@ -25,18 +25,22 @@ branch. Each module owns one slice:
 - `placing.py` - for a manager that reports only a bare version, which copy of it belongs to the
   dependency. It is part of the edit, so the rule for `replace.py` holds here too.
 - `files.py` - reads and writes the package files, preserving line endings.
-- `lockfiles.py` - runs the package manager when an edited manifest has its lock file beside it, so
-  the two are committed together, as Renovate's own pull request carries them. It also applies the
-  lock file updates that need no manifest edit. Each package manager is one `Locker`.
-- `applying.py` - what happens to each group: the edit, the lock file, the commit, and the second
-  try of what did not lock. An update that cannot be applied never takes the rest of its group with
-  it.
+- `lockers.py` - one `Locker` per package manager: what it reads, what it runs, how it says that no
+  versions fit, and which other projects its lock file covers. A new package manager goes here.
+- `lockfiles.py` - runs the lockers for the manifests that a group edits, so that manifest and lock
+  file are committed together, as Renovate's own pull request carries them. It also applies the lock
+  file updates that need no manifest edit.
+- `performing.py` - every group in turn, then the second try of what did not lock, across branches
+  and past a stuck step. `applying.py` - one group: the edit, the lock file, the commit. An update
+  that cannot be applied never takes the rest of its group with it. `run.py` - what the two share.
+- `maintenance.py` - the extra commit of `--lock-maintenance`.
 - `solving.py` - which updates of a group lock together, when the group as a whole does not. It only
   decides; the package manager is the judge, and `applying.py` hands it in as a function.
 - `messages.py` - the commit subject and body; `git.py` - the clean check, the staging, the commit.
 - `programs.py` - runs every other program (git, gh, Renovate, the package managers). Nothing else
   in the package imports `subprocess` to start one.
-- `models.py` - `Update`, `Group`, `Held`; `errors.py` - the domain exception hierarchy.
+- `models.py` - `Update`, `Group`, `Held`; `paths.py` - the report's paths; `errors.py` - the domain
+  exception hierarchy.
 
 The version is single-sourced: `renovate_apply.__version__` reads installed distribution metadata,
 so `pyproject.toml`'s `[project].version` is the only code-side source. Do not reintroduce a

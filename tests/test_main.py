@@ -21,6 +21,7 @@ from renovate_apply import (
     applying,
     lockfiles,
     main as main_module,
+    maintenance,
     programs,
 )
 from renovate_apply.applying import NOTHING_LEFT
@@ -1399,7 +1400,7 @@ def given_a_uv_project(repo: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]
         (root / "uv.lock").write_text("version = 1  # upgraded\n", encoding="utf-8")
         return ("uv.lock",)
 
-    monkeypatch.setattr(main_module, "maintain", maintain)
+    monkeypatch.setattr(maintenance, "maintain", maintain)
     return runs
 
 
@@ -1457,7 +1458,7 @@ def test_lock_maintenance_that_fails_fails_the_run(
         msg = "uv lock failed in .:\nboom"
         raise LockError(msg)
 
-    monkeypatch.setattr(main_module, "maintain", maintain)
+    monkeypatch.setattr(maintenance, "maintain", maintain)
     assert run_cli(str(repo), "--lock-maintenance") == 1
 
     assert subjects(repo)[-1] == "deps: update ghcr.io/atuinsh/atuin to 18.22.0"
@@ -1471,7 +1472,7 @@ def test_lock_maintenance_with_nothing_to_upgrade_says_so(
 ) -> None:
     """Up-to-date lock files make no commit."""
     given_a_uv_project(repo, monkeypatch)
-    monkeypatch.setattr(main_module, "maintain", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(maintenance, "maintain", lambda *_args, **_kwargs: ())
     assert run_cli(str(repo), "--lock-maintenance") == 0
 
     assert subjects(repo)[-1] == "deps: update ghcr.io/atuinsh/atuin to 18.22.0"

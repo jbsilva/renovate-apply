@@ -74,12 +74,6 @@ def require_clean(root: Path) -> None:
         raise WorkingCopyError(msg)
 
 
-def is_tracked(root: Path, path: str) -> bool:
-    """Say whether git tracks *path*, so a commit may carry a change to it."""
-    listed = run(root, "ls-files", "--error-unmatch", "--", _literal(path), magic=True)
-    return listed.returncode == 0
-
-
 def tracked_named(root: Path, names: Container[str]) -> tuple[str, ...]:
     """Return every tracked file with one of *names*, whatever directory it is in."""
     listed = run(root, "ls-files", "-z")
