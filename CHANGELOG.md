@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Added
 
 - Terraform and OpenTofu: `.terraform.lock.hcl` is relocked with the `.tf` file whose provider
@@ -145,4 +147,5 @@ First release.
 [0.1.0]: https://github.com/jbsilva/renovate-apply/releases/tag/v0.1.0
 [0.1.1]: https://github.com/jbsilva/renovate-apply/releases/tag/v0.1.1
 [0.2.0]: https://github.com/jbsilva/renovate-apply/releases/tag/v0.2.0
-[unreleased]: https://github.com/jbsilva/renovate-apply/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/jbsilva/renovate-apply/releases/tag/v0.3.0
+[unreleased]: https://github.com/jbsilva/renovate-apply/compare/v0.3.0...HEAD
