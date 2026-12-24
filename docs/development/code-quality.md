@@ -65,15 +65,18 @@ reason, and mind the format of each one:
 
 ## CI
 
-| Workflow     | What it runs                                                              |
-| ------------ | ------------------------------------------------------------------------- |
-| `tests.yml`  | The suite on Linux, macOS and Windows, then the linters, then SonarCloud. |
-| `codeql.yml` | CodeQL, on the Python source and on the workflows.                        |
-| `zizmor.yml` | The workflow audit, uploading SARIF to the Security tab.                  |
-| `docs.yml`   | Builds this site and deploys it to GitHub Pages.                          |
+| Workflow     | What it runs                                                             |
+| ------------ | ------------------------------------------------------------------------ |
+| `tests.yml`  | The linters, and the suite on Linux, Windows and macOS, then SonarCloud. |
+| `codeql.yml` | CodeQL, on the Python source and on the workflows.                       |
+| `zizmor.yml` | The workflow audit, uploading SARIF to the Security tab.                 |
+| `docs.yml`   | Builds this site and deploys it to GitHub Pages.                         |
 
 Windows is in the test matrix on purpose. This package drives git and reads files byte for byte, and
 line endings and path separators are what break there and nowhere else.
+
+The macOS job is optional: GitHub is often short of macOS runners, so SonarCloud does not wait for
+it and its failure does not fail the run.
 
 A workflow edit has to keep zizmor clean: actions pinned to a full commit SHA,
 `persist-credentials: false` on every checkout, no caching in `publish.yml`, and the narrowest
